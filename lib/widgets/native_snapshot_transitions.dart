@@ -31,8 +31,13 @@ class NativeSnapshotPageTransitionsBuilder extends PageTransitionsBuilder {
   const NativeSnapshotPageTransitionsBuilder();
   static const _entrance = FadeForwardsPageTransitionsBuilder();
 
+  // Only the native handoff removes the route without a Dart exit; button and
+  // system back elsewhere keep the ordinary reverse transition.
   @override
-  Duration get reverseTransitionDuration => Duration.zero;
+  Duration get reverseTransitionDuration =>
+      _SnapshotCoordinator.suppressingReverse
+      ? Duration.zero
+      : _entrance.reverseTransitionDuration;
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -106,9 +111,15 @@ class _SnapshotCoordinator {
   static const channel = MethodChannel('moe.aks.matter/route_back');
   static final entries = <PageRoute<dynamic>, _SnapshotEntry>{};
   static final states = <_SnapshotRouteState>{};
+  static final _lifecycle = _SnapshotLifecycleObserver();
   static int generation = 0;
   static _SnapshotRouteState? owner;
   static bool installed = false;
+  static bool supported = false;
+  static bool suppressingReverse = false;
+  static String? hostId;
+  static bool _probing = false;
+
   static void install() {
     if (installed) return;
     installed = true;
@@ -119,6 +130,74 @@ class _SnapshotCoordinator {
       if (state == null || args['generation'] != state.generation) return false;
       return state.commit();
     });
+    WidgetsBinding.instance.addObserver(_lifecycle);
+    unawaited(_probe());
+  }
+
+  // Support is published once. Unsupported platforms must never pay a
+  // full-screen capture, a PNG encode or a channel round trip per touch.
+  static Future<void> _probe() async {
+    if (_probing) return;
+    _probing = true;
+    try {
+      supported = await channel.invokeMethod<bool>('isSupported') == true;
+    } on MissingPluginException {
+      supported = false;
+    } on PlatformException catch (error) {
+      debugPrint('Snapshot back unavailable: $error');
+      supported = false;
+    }
+    for (final state in states.toList()) {
+      if (supported) {
+        state._schedule();
+      } else {
+        state._supported = false;
+      }
+    }
+  }
+
+  // Route statics must not outlive the page tree that installed them.
+  static void reset() {
+    installed = false;
+    supported = false;
+    hostId = null;
+    _probing = false;
+    entries.clear();
+    generation = 0;
+    owner = null;
+    suppressingReverse = false;
+    WidgetsBinding.instance.removeObserver(_lifecycle);
+  }
+
+  // A recreated activity owns a new native route with nothing installed, so
+  // readiness cached by the retained engine has to be re-armed.
+  static Future<void> _refreshHost() async {
+    if (!installed || !supported) return;
+    final String? id;
+    try {
+      id = await channel.invokeMethod<String>('hostId');
+    } on MissingPluginException {
+      return;
+    } on PlatformException catch (error) {
+      debugPrint('Snapshot back host unavailable: $error');
+      return;
+    }
+    final first = hostId == null;
+    if (id == hostId) return;
+    hostId = id;
+    if (first) return;
+    for (final state in states.toList()) {
+      state._resetHost();
+    }
+  }
+}
+
+class _SnapshotLifecycleObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_SnapshotCoordinator._refreshHost());
+    }
   }
 }
 
@@ -215,6 +294,18 @@ class _SnapshotRouteState extends State<_SnapshotRoute>
   }
 
   void _status(AnimationStatus status) => _schedule();
+
+  // Native state belongs to one activity instance; a recreated host must not
+  // inherit the previous generation's installed snapshot.
+  void _resetHost() {
+    _timer?.cancel();
+    _ready = false;
+    _nativeArmed = false;
+    _active = false;
+    if (_SnapshotCoordinator.owner == this) _SnapshotCoordinator.owner = null;
+    _schedule();
+  }
+
   void _schedule() {
     // Covered nested routes must not intercept an ordinary system back either.
     canPopNotifier.value = _ancestorRoutes.every(
@@ -294,6 +385,9 @@ class _SnapshotRouteState extends State<_SnapshotRoute>
 
   Future<void> _prepare() async {
     if (!eligible || _preparing || previous == null || _nativeArmed) return;
+    // Captures await the one-shot support probe, so a platform without native
+    // snapshots never encodes a full-screen PNG per touch.
+    if (!_SnapshotCoordinator.supported) return;
     _preparing = true;
     try {
       await _backgroundCapture;
@@ -345,6 +439,8 @@ class _SnapshotRouteState extends State<_SnapshotRoute>
   Future<bool> commit() async {
     if (!_ready || !eligible) return false;
     _committing = true;
+    // The native overlay already animated the route away.
+    _SnapshotCoordinator.suppressingReverse = true;
     try {
       route.navigator!.pop();
       await route.completed;
@@ -366,6 +462,7 @@ class _SnapshotRouteState extends State<_SnapshotRoute>
       });
       return true;
     } finally {
+      _SnapshotCoordinator.suppressingReverse = false;
       _committing = false;
     }
   }
@@ -374,6 +471,7 @@ class _SnapshotRouteState extends State<_SnapshotRoute>
   void dispose() {
     _timer?.cancel();
     _SnapshotCoordinator.states.remove(this);
+    if (_SnapshotCoordinator.states.isEmpty) _SnapshotCoordinator.reset();
     route.unregisterPopEntry(this);
     canPopNotifier.dispose();
     route.animation?.removeStatusListener(_status);
@@ -402,6 +500,17 @@ class _SnapshotRouteState extends State<_SnapshotRoute>
   @override
   Widget build(BuildContext context) {
     _schedule();
-    return Listener(onPointerUp: (_) => _schedule(), child: widget.child);
+    return Listener(
+      onPointerUp: (_) => _schedule(),
+      child: NotificationListener<NavigationNotification>(
+        // A descendant PopScope changes eligibility without rebuilding this
+        // route, so publish the new state from the notification.
+        onNotification: (_) {
+          _schedule();
+          return false;
+        },
+        child: widget.child,
+      ),
+    );
   }
 }

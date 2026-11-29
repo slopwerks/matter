@@ -46,7 +46,10 @@ class _PredictiveHomeBackState extends State<PredictiveHomeBack>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _publish();
+    if (state != AppLifecycleState.resumed) return;
+    // A recreated activity starts with no native eligibility.
+    _lastEligible = null;
+    _publish();
   }
 
   void _publish() {

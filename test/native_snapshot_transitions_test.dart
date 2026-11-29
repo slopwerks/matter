@@ -38,6 +38,8 @@ void main() {
         call,
       ) async {
         calls.add(call);
+        if (call.method == 'isSupported') return true;
+        if (call.method == 'hostId') return 'host-1';
         if (call.method == 'arm') return armReply.future;
         return true;
       });
@@ -106,6 +108,61 @@ void main() {
     },
   );
 
+  testWidgets(
+    'unsupported platform skips snapshots and keeps the exit transition',
+    (tester) async {
+      const channel = MethodChannel('moe.aks.matter/route_back');
+      final calls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call);
+        return call.method == 'isSupported' ? false : null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: ThemeData(
+            platform: TargetPlatform.android,
+            pageTransitionsTheme: const PageTransitionsTheme(
+              builders: {
+                TargetPlatform.android: NativeSnapshotPageTransitionsBuilder(),
+              },
+            ),
+          ),
+          home: const Scaffold(body: Text('List')),
+        ),
+      );
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('Detail')),
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Detail'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(calls.map((call) => call.method).toSet(), {'isSupported'});
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(
+        find.text('Detail'),
+        findsOneWidget,
+        reason: 'ordinary back keeps its reverse transition',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Detail'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   for (final available in [false, true]) {
     testWidgets(
       'Flutter never owns snapshot-route gesture available=$available',
@@ -116,6 +173,8 @@ void main() {
           channel,
           (call) async {
             calls.add(call);
+            if (call.method == 'isSupported') return true;
+            if (call.method == 'hostId') return 'host-1';
             return available && call.method == 'prepare';
           },
         );
@@ -159,6 +218,8 @@ void main() {
         expect(route.animation!.value, 1);
         await gesture(tester, 'commitBackGesture');
         await tester.pump();
+        // Flutter owns this exit, so it keeps the ordinary reverse transition.
+        await tester.pumpAndSettle();
         expect(find.text('Detail'), findsNothing);
         expect(find.text('List'), findsOneWidget);
         await tester.pumpWidget(const SizedBox());
@@ -239,6 +300,8 @@ void main() {
       call,
     ) async {
       calls.add(call);
+      if (call.method == 'isSupported') return true;
+      if (call.method == 'hostId') return 'host-1';
       return call.method == 'prepare' ? true : null;
     });
     addTearDown(
@@ -360,6 +423,8 @@ void main() {
       call,
     ) async {
       calls.add(call);
+      if (call.method == 'isSupported') return true;
+      if (call.method == 'hostId') return 'host-1';
       return call.method == 'prepare' ? true : null;
     });
     addTearDown(
@@ -373,6 +438,8 @@ void main() {
       call,
     ) async {
       calls.add(call);
+      if (call.method == 'isSupported') return true;
+      if (call.method == 'hostId') return 'host-1';
       if (call.method == 'refresh' && refreshReply != null) {
         return refreshReply.future;
       }
@@ -424,6 +491,14 @@ void main() {
     );
     updateGuard(() => blocked = true);
     await tester.pump();
+    await tester.pump();
+    // A descendant PopScope revokes the native preview before a gesture starts.
+    final eligibility = calls
+        .where((call) => call.method == 'setActive')
+        .map((call) => (call.arguments as Map)['eligible'])
+        .toList();
+    expect(eligibility, isNotEmpty);
+    expect(eligibility.last, false);
     Object? blockedResult;
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
       'moe.aks.matter/route_back',

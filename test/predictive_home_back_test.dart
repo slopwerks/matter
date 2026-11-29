@@ -84,4 +84,41 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.android}),
   );
+
+  testWidgets('native home eligibility is republished after the app resumes', (
+    tester,
+  ) async {
+    final eligibility = <bool>[];
+    const channel = MethodChannel('moe.aks.matter/home_back');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      eligibility.add(call.arguments as bool);
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.android),
+        builder: (context, child) =>
+            PredictiveHomeBack(enabled: true, child: child!),
+        home: const Scaffold(body: Text('Home')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(eligibility, [true]);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(eligibility, [
+      true,
+      true,
+    ], reason: 'a recreated activity starts with no native eligibility');
+    await tester.pumpWidget(const SizedBox());
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 }

@@ -42,9 +42,9 @@ class _SelectedChatNavigatorState extends State<SelectedChatNavigator> {
   ) => NotificationListener<NavigationNotification>(
     onNotification: (_) => true,
     child: NavigatorPopHandler<Object?>(
-      enabled: widget.active && widget.roomId != null,
+      enabled: widget.active && widget.roomId != null && widget.canPop,
       onPopWithResult: (result) {
-        if (widget.active && widget.roomId != null) {
+        if (widget.active && widget.roomId != null && widget.canPop) {
           _navigator.currentState!.maybePop(result);
         }
       },

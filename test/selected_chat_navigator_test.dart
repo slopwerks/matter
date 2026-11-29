@@ -205,6 +205,44 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final canPop in [false, true]) {
+    testWidgets('split chat hands system back to the app canPop=$canPop', (
+      tester,
+    ) async {
+      final notifications = <bool>[];
+      var popped = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          builder: (context, child) =>
+              NotificationListener<NavigationNotification>(
+                onNotification: (notification) {
+                  notifications.add(notification.canHandlePop);
+                  return false;
+                },
+                child: child!,
+              ),
+          home: SelectedChatNavigator(
+            roomId: 'room',
+            split: true,
+            canPop: canPop,
+            list: const Scaffold(body: Text('list')),
+            detail: const Scaffold(body: Text('chat')),
+            onChatPopped: () => popped++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Keeping the hardcoded split still let the pop handler claim the app's
+      // root back, so a selected split chat could never be left.
+      expect(notifications.last, canPop);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(popped, canPop ? 1 : 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('chat guard vetoes native preview and consumes back first', (
     tester,
   ) async {

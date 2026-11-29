@@ -22,8 +22,10 @@ class MainActivity : FlutterActivity() {
     private var homeBack: HomePredictiveBack? = null
     private var routeBack: RouteSnapshotBack? = null
     private var routeBackChannel: MethodChannel? = null
+    private var homeBackChannel: MethodChannel? = null
     private var homeBackEligible = false
     private var frameworkHandlesBack = false
+    private val routeBackHostId = java.util.UUID.randomUUID().toString()
 
     override fun setFrameworkHandlesBack(handlesBack: Boolean) {
         frameworkHandlesBack = handlesBack
@@ -52,8 +54,13 @@ class MainActivity : FlutterActivity() {
     override fun shouldDestroyEngineWithHost(): Boolean = !DownloadRuntime.ownsEngine(flutterEngine)
 
     override fun onDestroy() {
+        // The engine outlives this activity, so no handler may keep it alive.
         routeBackChannel?.setMethodCallHandler(null)
         routeBackChannel = null
+        homeBackChannel?.setMethodCallHandler(null)
+        homeBackChannel = null
+        homeBackEligible = false
+        frameworkHandlesBack = false
         if (Build.VERSION.SDK_INT >= 34) routeBack?.dispose()
         routeBack = null
         if (Build.VERSION.SDK_INT >= 34) homeBack?.dispose()
@@ -100,23 +107,30 @@ class MainActivity : FlutterActivity() {
                 })
             }
             channel.setMethodCallHandler { call, result ->
-                if (Build.VERSION.SDK_INT >= 34) routeBack?.handleCall(call, result) ?: result.success(false)
-                else result.success(if (call.method == "captureBackground") null else false)
+                when {
+                    // Answered on every level so Dart can short-circuit once,
+                    // instead of capturing and encoding per touch.
+                    call.method == "isSupported" -> result.success(Build.VERSION.SDK_INT >= 34)
+                    // Nothing is registered below 34; report the channel as absent.
+                    Build.VERSION.SDK_INT < 34 -> result.notImplemented()
+                    call.method == "hostId" -> result.success(routeBackHostId)
+                    else -> routeBack?.handleCall(call, result) ?: result.success(false)
+                }
             }
         }
         if (Build.VERSION.SDK_INT >= 34) homeBack = HomePredictiveBack(this)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moe.aks.matter/home_back")
-            .setMethodCallHandler { call, result ->
-                if (call.method != "setEligible") {
-                    result.notImplemented()
-                } else {
-                    homeBackEligible = call.arguments == true
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        homeBack?.setEnabled(homeBackEligible && !frameworkHandlesBack)
-                    }
-                    result.success(null)
+        homeBackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moe.aks.matter/home_back")
+        homeBackChannel?.setMethodCallHandler { call, result ->
+            if (call.method != "setEligible") {
+                result.notImplemented()
+            } else {
+                homeBackEligible = call.arguments == true
+                if (Build.VERSION.SDK_INT >= 34) {
+                    homeBack?.setEnabled(homeBackEligible && !frameworkHandlesBack)
                 }
+                result.success(null)
             }
+        }
         storageBridge = StorageBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         DownloadRuntime.attachHost(this, flutterEngine)
         AudioRuntime.attachHost(this, flutterEngine)

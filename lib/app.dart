@@ -487,6 +487,7 @@ class _MatterAppState extends ConsumerState<MatterApp> {
   void _clearSelectedRoom() {
     setState(() {
       _selectedRoom = null;
+      _nativeBackgroundToken = null;
       _clearSelectedRoomDetailsEdits();
       _showRoomDetails = false;
       _materialDetailsVisible = null;
