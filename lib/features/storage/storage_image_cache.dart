@@ -1,11 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
+import '../cache/image_cache_file_system.dart';
 import 'storage_models.dart';
 import 'storage_registry.dart';
 
 final managedDefaultImageCache = StorageImageCacheManager(
-  Config('libCachedImageData'),
+  Config(
+    'libCachedImageData',
+    fileSystem: imageCacheFileSystem('libCachedImageData'),
+  ),
 );
 
 class StorageImageCacheManager extends CacheManager with ImageCacheManager {

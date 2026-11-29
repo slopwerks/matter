@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../features/cache/image_cache_file_system.dart';
 import '../features/storage/managed_media.dart';
 import '../features/storage/storage_identity.dart';
 import '../features/storage/storage_image_cache.dart';
@@ -63,10 +64,11 @@ Future<void> clearAuthenticatedMediaCacheForSession({
   final manager = _cacheManagers.remove(scope) ?? _newCacheManager(scope);
   await manager.emptyCache();
   await manager.dispose();
+  await clearLegacyImageCache('$_cachePrefix-$scope');
   await clearManagedMediaAccount(storageAccountKey(userId, homeserver));
 }
 
-/// Whether [dirName] (a basename under the system temp dir) belongs to an
+/// Whether [dirName] (a basename under an image cache root) belongs to an
 /// authenticated media cache store.
 bool isAuthenticatedMediaCacheDirName(String dirName) =>
     dirName.startsWith('$_cachePrefix-');
@@ -87,6 +89,7 @@ CacheManager _newCacheManager(String scope) {
   return _AuthenticatedMediaCacheManager(
     Config(
       '$_cachePrefix-$scope',
+      fileSystem: imageCacheFileSystem('$_cachePrefix-$scope'),
       stalePeriod: const Duration(days: 30),
       maxNrOfCacheObjects: 500,
     ),

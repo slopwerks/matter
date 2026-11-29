@@ -4,16 +4,31 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../providers/authenticated_media_cache.dart';
+import '../storage/storage_image_cache.dart';
+
+Future<List<Directory>> _imageCacheRoots() async {
+  final temporary = await getTemporaryDirectory();
+  final roots = <String, Directory>{temporary.path: temporary};
+  if (Platform.isLinux) {
+    final cache = await getApplicationCacheDirectory();
+    roots[cache.path] = cache;
+  }
+  return roots.values.toList();
+}
 
 /// Total on-disk size of the image caches: flutter_cache_manager's default
 /// store plus the per-account authenticated media stores.
 Future<int> imageCacheSizeBytes() async {
-  final tempDir = await getTemporaryDirectory();
   var total = 0;
-  await for (final entity in tempDir.list(followLinks: false)) {
-    if (entity is! Directory || !_isImageCacheDir(entity)) continue;
-    await for (final file in entity.list(recursive: true, followLinks: false)) {
-      if (file is File) total += await file.length();
+  for (final root in await _imageCacheRoots()) {
+    await for (final entity in root.list(followLinks: false)) {
+      if (entity is! Directory || !_isImageCacheDir(entity)) continue;
+      await for (final file in entity.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (file is File) total += await file.length();
+      }
     }
   }
   return total;
@@ -22,10 +37,13 @@ Future<int> imageCacheSizeBytes() async {
 /// Remove all on-disk image cache files.
 Future<void> clearImageCacheFiles() async {
   await DefaultCacheManager().emptyCache();
-  final tempDir = await getTemporaryDirectory();
-  await for (final entity in tempDir.list(followLinks: false)) {
-    if (entity is Directory && _isImageCacheDir(entity)) {
-      await entity.delete(recursive: true);
+  await managedDefaultImageCache.emptyCache();
+  await resetAuthenticatedMediaCacheManagers();
+  for (final root in await _imageCacheRoots()) {
+    await for (final entity in root.list(followLinks: false)) {
+      if (entity is Directory && _isImageCacheDir(entity)) {
+        await entity.delete(recursive: true);
+      }
     }
   }
 }
