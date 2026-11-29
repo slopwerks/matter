@@ -21,6 +21,7 @@ Future<List<Directory>> _imageCacheRoots() async {
 Future<int> imageCacheSizeBytes() async {
   var total = 0;
   for (final root in await _imageCacheRoots()) {
+    if (!await root.exists()) continue;
     await for (final entity in root.list(followLinks: false)) {
       if (entity is! Directory || !_isImageCacheDir(entity)) continue;
       await for (final file in entity.list(
@@ -40,6 +41,7 @@ Future<void> clearImageCacheFiles() async {
   await managedDefaultImageCache.emptyCache();
   await resetAuthenticatedMediaCacheManagers();
   for (final root in await _imageCacheRoots()) {
+    if (!await root.exists()) continue;
     await for (final entity in root.list(followLinks: false)) {
       if (entity is Directory && _isImageCacheDir(entity)) {
         await entity.delete(recursive: true);
