@@ -44,6 +44,23 @@ void test_consumed_repeat_keeps_release() {
   g_object_unref(view);
 }
 
+void test_focus_out_releases_consumed_keys() {
+  g_autoptr(FlDartProject) project = fl_dart_project_new();
+  GtkWidget* view = GTK_WIDGET(fl_view_new(project));
+  g_object_ref_sink(view);
+  auto* bridge = new LinuxImeBridge(FL_VIEW(view));
+  bridge->consumed_.insert(55);
+  bridge->forwarded_down_.insert(55);
+  GdkEventFocus focus{};
+  LinuxImeBridge::focus_out(view, &focus, bridge);
+  // The release of a consumed key never arrives after focus loss, so the next
+  // press of that key must not be swallowed.
+  g_assert_true(bridge->consumed_.empty());
+  g_assert_true(bridge->forwarded_down_.empty());
+  gtk_widget_destroy(view);
+  g_object_unref(view);
+}
+
 void test_redispatch_is_not_filtered_again() {
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   GtkWidget* view = GTK_WIDGET(fl_view_new(project));
@@ -77,5 +94,6 @@ int main(int argc, char** argv) {
   if (!gtk_init_check(&argc, &argv)) return 77;
   g_test_add_func("/ime/consumed-repeat-keeps-release", test_consumed_repeat_keeps_release);
   g_test_add_func("/ime/redispatch-not-filtered-twice", test_redispatch_is_not_filtered_again);
+  g_test_add_func("/ime/focus-out-releases-consumed", test_focus_out_releases_consumed_keys);
   return g_test_run();
 }

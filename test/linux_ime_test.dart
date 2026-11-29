@@ -210,6 +210,8 @@ void main() {
     int? session,
     String? text,
     int cursor = 0,
+    int offset = 0,
+    int count = 0,
   }) async {
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
       channel.name,
@@ -219,6 +221,8 @@ void main() {
           'type': type,
           'text': text,
           'cursor': cursor,
+          'offset': offset,
+          'count': count,
         }),
       ),
       (_) {},
@@ -401,6 +405,69 @@ void main() {
     );
     await event(tester, 'commit', text: 'new');
     expect(controller.text, 'basenew');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('released controller is not written during IME teardown', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final ownController = TextEditingController();
+    final ownFocus = FocusNode();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMaterialTheme(Brightness.light),
+        home: Scaffold(
+          body: ComposerTextField(
+            controller: ownController,
+            focusNode: ownFocus,
+            expanded: false,
+            compact: false,
+            readOnly: false,
+            onTap: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    ownFocus.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    await event(tester, 'preedit', text: 'ni', cursor: 2);
+    expect(ownController.text, 'ni');
+    // A host may release its controller as its own disposal begins; the IME
+    // scope must then leave it alone instead of restoring the preedit into a
+    // disposed notifier.
+    ownController.dispose();
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+    ownFocus.dispose();
+  });
+
+  testWidgets('stale surrounding deletion resyncs instead of throwing', (
+    tester,
+  ) async {
+    await pump(tester);
+    focus.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    await event(tester, 'commit', text: 'hello');
+    expect(controller.text, 'hello');
+    // Enter sends and clears the field while GTK still holds the old snapshot.
+    controller.clear();
+    await tester.pump();
+    final states = calls.where((c) => c.method == 'state').length;
+    await event(tester, 'delete', offset: -5, count: 5);
+    expect(tester.takeException(), isNull);
+    // The stale request must resync the native snapshot instead of failing the
+    // session: exactly one fresh state call carrying the current (empty) text.
+    final after = calls.where((c) => c.method == 'state').toList();
+    expect(after.length, states + 1);
+    expect((after.last.arguments as Map)['text'], '');
+    expect((after.last.arguments as Map)['cursor'], 0);
+    await event(tester, 'commit', text: 'ok');
+    expect(controller.text, 'ok');
     await tester.pumpWidget(const SizedBox());
   });
 

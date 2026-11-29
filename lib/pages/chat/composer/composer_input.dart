@@ -278,13 +278,16 @@ class MessageInputState extends ConsumerState<MessageInput> {
 
   @override
   void dispose() {
-    _draftController.dispose();
     _controller.removeListener(_onTextChanged);
+    // Descendant IME scopes tear down with the tree; the controller and focus
+    // node must outlive them so a pending preedit is restored into a live
+    // notifier instead of being written into a released one.
+    super.dispose();
     _controller.dispose();
     _focusNode.dispose();
     _keyboard.dispose();
     _typingController.dispose();
-    super.dispose();
+    _draftController.dispose();
   }
 
   void _onTextChanged() {

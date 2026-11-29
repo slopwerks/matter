@@ -159,12 +159,17 @@ class LinuxImeControl with TextInputControl {
       _model.cancel();
       if (detaching) {
         // EditableText may already be disposing its renderer. Restore the
-        // draft without invoking that client or its selection overlay.
-        _publishing = true;
-        try {
-          controller.value = _model.value;
-        } finally {
-          _publishing = false;
+        // draft without invoking that client or its selection overlay, and
+        // only while the owning composer still listens: a released notifier
+        // clears its listeners, and writing through it would assert.
+        // ignore: invalid_use_of_protected_member
+        if (controller.hasListeners) {
+          _publishing = true;
+          try {
+            controller.value = _model.value;
+          } finally {
+            _publishing = false;
+          }
         }
       } else {
         _publish();
@@ -218,7 +223,12 @@ class LinuxImeControl with TextInputControl {
           args['offset'] as int,
           args['count'] as int,
         )) {
-          throw StateError('GTK requested an invalid surrounding-text range');
+          // GTK asked against a snapshot the framework text has outgrown: the
+          // field was cleared by Enter, a selection delete or a draft switch
+          // while the request was in flight. Resync that snapshot instead of
+          // failing the whole session over a range that no longer exists.
+          _sendState();
+          return;
         }
       default:
         throw StateError('Unknown GTK IME event: ${args['type']}');

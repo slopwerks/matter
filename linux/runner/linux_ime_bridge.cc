@@ -111,10 +111,10 @@ class LinuxImeBridge {
     g_autofree gchar* text = nullptr;
     gint cursor = 0;
     gtk_im_context_get_preedit_string(context, &text, nullptr, &cursor);
-    static_cast<LinuxImeBridge*>(data)->emit("preedit", text, cursor);
+    static_cast<LinuxImeBridge*>(data)->emit("preedit", text ? text : "", cursor);
   }
   static void commit(GtkIMContext*, const gchar* text, gpointer data) {
-    static_cast<LinuxImeBridge*>(data)->emit("commit", text);
+    static_cast<LinuxImeBridge*>(data)->emit("commit", text ? text : "");
   }
   static gboolean surrounding(GtkIMContext* context, gpointer data) {
     auto* self = static_cast<LinuxImeBridge*>(data);
@@ -198,6 +198,9 @@ class LinuxImeBridge {
     }
     self->window_focused_ = false;
     self->forwarded_down_.clear();
+    // A release for a consumed key may never reach the view once the window
+    // loses focus; without this the next press of that key is still swallowed.
+    self->consumed_.clear();
     return FALSE;
   }
   static void method(FlMethodChannel*, FlMethodCall* call, gpointer data) {

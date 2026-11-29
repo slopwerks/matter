@@ -100,7 +100,9 @@ class LinuxImeModel {
           text: current.text.replaceRange(
             preedit.start,
             preedit.end,
-            before.selection.textInside(before.text),
+            before.selection.isValid
+                ? before.selection.textInside(before.text)
+                : '',
           ),
           selection: TextSelection(
             baseOffset:
