@@ -56,9 +56,8 @@ pub(super) async fn install(client: &Client, identity: ClientIdentity) {
                 let Some(generation) = active_generation_for_client(&identity).await else {
                     return;
                 };
-                if !notification.actions.iter().any(Action::should_notify)
-                    || room.num_unread_notifications() == 0
-                {
+                // The event-cache task updates unread counts asynchronously.
+                if !notification.actions.iter().any(Action::should_notify) {
                     return;
                 }
                 let Ok(event) = serde_json::to_value(notification.event) else {
@@ -116,6 +115,10 @@ pub(super) async fn install(client: &Client, identity: ClientIdentity) {
         })
         .await;
 }
+
+#[cfg(test)]
+#[path = "tests/desktop_notification_tests.rs"]
+mod tests;
 
 fn preview(event: &Value) -> String {
     let body = serde_json::from_value(event["content"].clone())
