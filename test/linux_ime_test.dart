@@ -162,7 +162,11 @@ void main() {
     TextInput.restorePlatformInputControl();
     debugDefaultTargetPlatformOverride = null;
   });
-  Future<void> pump(WidgetTester tester, {bool readOnly = false}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    bool readOnly = false,
+    bool expanded = false,
+  }) async {
     if (debugDefaultTargetPlatformOverride == null) {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -176,7 +180,7 @@ void main() {
               ComposerTextField(
                 controller: controller,
                 focusNode: focus,
-                expanded: false,
+                expanded: expanded,
                 compact: false,
                 readOnly: readOnly,
                 onTap: () {},
@@ -267,6 +271,35 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('upstream centered layout retains Linux IME in both modes', (
+    tester,
+  ) async {
+    for (final expanded in [false, true]) {
+      await pump(tester, expanded: expanded);
+      final composer = find.byType(ComposerTextField);
+      final field = find.descendant(
+        of: composer,
+        matching: find.byType(TextField),
+      );
+      final textField = tester.widget<TextField>(field);
+      expect(textField.textAlignVertical, TextAlignVertical.center);
+      expect(textField.minLines, 1);
+      final align = tester.widget<Align>(
+        find.descendant(of: composer, matching: find.byType(Align)).first,
+      );
+      expect(align.alignment, Alignment.center);
+      expect(align.heightFactor, 1);
+      focus.requestFocus();
+      await tester.pump();
+      await tester.pump();
+      controller.clear();
+      await tester.pump();
+      await event(tester, 'commit', text: '你');
+      expect(controller.text, '你');
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('selection survives empty GTK preedit and remains replaceable', (
     tester,
