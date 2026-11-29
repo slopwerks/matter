@@ -152,6 +152,7 @@ void main() {
           switch (call.method) {
             case 'getTemporaryDirectory':
             case 'getApplicationSupportDirectory':
+            case 'getApplicationCacheDirectory':
               return '/tmp/matter_settings_account_switch_test';
           }
           return null;

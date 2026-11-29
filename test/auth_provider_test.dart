@@ -123,6 +123,8 @@ void main() {
             case 'getTemporaryDirectory':
             case 'getApplicationSupportDirectory':
               return supportDirectory.path;
+            case 'getApplicationCacheDirectory':
+              return '${supportDirectory.path}/cache';
           }
           return null;
         });
@@ -914,15 +916,22 @@ void main() {
             .encode(utf8.encode('$userId|$homeserver'))
             .replaceAll('=', '');
         final cacheDir = Directory(
-          '/tmp/matter_auth_provider_test/matter-auth-media-$scope',
+          '${supportDirectory.path}/cache/matter-auth-media-$scope',
         );
         if (cacheDir.existsSync()) cacheDir.deleteSync(recursive: true);
+        final legacyCacheDir = Directory(
+          '${supportDirectory.path}/matter-auth-media-$scope',
+        );
+        await legacyCacheDir.create(recursive: true);
+        await File('${legacyCacheDir.path}/sticker.png').writeAsBytes([1]);
 
         await removeSession(userId);
 
         // The retry cleared the media cache: the per-homeserver store was
         // touched even though the metadata is no longer in multi_sessions.
         expect(cacheDir.existsSync(), isTrue);
+        expect(await cacheDir.list().isEmpty, isTrue);
+        expect(await legacyCacheDir.exists(), isFalse);
         // The marker keeps the homeservers for any further retry.
         final prefs = await SharedPreferences.getInstance();
         final marker =
