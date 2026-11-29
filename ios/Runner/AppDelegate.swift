@@ -27,74 +27,28 @@ import UniformTypeIdentifiers
         result(FlutterMethodNotImplemented)
         return
       }
-      let items = UIPasteboard.general.items
-      DispatchQueue.global(qos: .userInitiated).async {
+      let pasteboard = UIPasteboard.general
+      let hasURLs = pasteboard.hasURLs
+      let hasImages = pasteboard.hasImages
+      guard hasURLs || hasImages else {
+        result([])
+        return
+      }
+      // Rich text often carries preview images alongside its plain-text
+      // representation. Let Flutter paste the text instead of attaching a
+      // preview or an unrelated binary representation.
+      if !hasURLs && pasteboard.hasStrings {
+        result([])
+        return
+      }
+      let providers = pasteboard.itemProviders
+      let preferText = pasteboard.hasStrings
+      Self.clipboardQueue.async {
         do {
-          var files: [[String: Any]] = []
-          var total = 0
-          for item in items {
-            let fileURL: URL?
-            if let value = item[UTType.fileURL.identifier] as? URL {
-              fileURL = value
-            } else if let value = item[UTType.fileURL.identifier] as? Data {
-              fileURL = URL(dataRepresentation: value, relativeTo: nil)
-            } else if let value = item[UTType.fileURL.identifier] as? String {
-              fileURL = URL(string: value)
-            } else {
-              fileURL = nil
-            }
-            let data: Data
-            let type: UTType?
-            let name: String
-            if let url = fileURL, url.isFileURL {
-              let accessing = url.startAccessingSecurityScopedResource()
-              defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-              let values = try url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey, .contentTypeKey])
-              guard values.isDirectory != true else {
-                throw NSError(domain: "clipboard", code: 1, userInfo: [NSLocalizedDescriptionKey: "暂不支持发送文件夹"])
-              }
-              guard (values.fileSize ?? 0) <= 64 * 1024 * 1024 - total else {
-                throw NSError(domain: "clipboard", code: 2, userInfo: [NSLocalizedDescriptionKey: "剪贴板附件超过 64MB 限制"])
-              }
-              guard let stream = InputStream(url: url) else {
-                throw NSError(domain: "clipboard", code: 3, userInfo: [NSLocalizedDescriptionKey: "无法读取剪贴板文件"])
-              }
-              stream.open()
-              defer { stream.close() }
-              var contents = Data()
-              var buffer = [UInt8](repeating: 0, count: 8192)
-              while true {
-                let count = stream.read(&buffer, maxLength: buffer.count)
-                if count < 0 { throw stream.streamError ?? NSError(domain: "clipboard", code: 3) }
-                if count == 0 { break }
-                guard contents.count + count <= 64 * 1024 * 1024 - total else {
-                  throw NSError(domain: "clipboard", code: 2, userInfo: [NSLocalizedDescriptionKey: "剪贴板附件超过 64MB 限制"])
-                }
-                contents.append(contentsOf: buffer.prefix(count))
-              }
-              data = contents
-              type = values.contentType
-              name = url.lastPathComponent
-            } else {
-              guard let representation = item.first(where: { key, value in
-                guard let candidate = UTType(key), value is Data else { return false }
-                return !candidate.conforms(to: .text) && !candidate.conforms(to: .url) &&
-                  candidate.conforms(to: .data) && candidate.preferredMIMEType != nil
-              }), let value = representation.value as? Data else { continue }
-              data = value
-              type = UTType(representation.key)
-              name = "clipboard_\(files.count).\(type?.preferredFilenameExtension ?? "bin")"
-            }
-            total += data.count
-            guard total <= 64 * 1024 * 1024 else {
-              throw NSError(domain: "clipboard", code: 2, userInfo: [NSLocalizedDescriptionKey: "剪贴板附件超过 64MB 限制"])
-            }
-            files.append([
-              "name": name,
-              "mime": type?.preferredMIMEType ?? "application/octet-stream",
-              "bytes": FlutterStandardTypedData(bytes: data),
-            ])
-          }
+          let files = try Self.readClipboardFiles(
+            providers: providers,
+            preferText: preferText
+          )
           DispatchQueue.main.async { result(files) }
         } catch {
           DispatchQueue.main.async {
@@ -118,6 +72,250 @@ import UniformTypeIdentifiers
       default: result(FlutterMethodNotImplemented)
       }
     }
+  }
+
+  private static let clipboardMaxBytes = 64 * 1024 * 1024
+  private static let clipboardQueue = DispatchQueue(
+    label: "moe.aks.matter.clipboard",
+    qos: .userInitiated
+  )
+  private static let clipboardTypeOrder = [
+    UTType.png.identifier,
+    UTType.jpeg.identifier,
+    UTType.heic.identifier,
+    UTType.gif.identifier,
+    UTType.tiff.identifier,
+    UTType.image.identifier,
+    UTType.mpeg4Movie.identifier,
+    UTType.quickTimeMovie.identifier,
+    UTType.movie.identifier,
+    UTType.mp3.identifier,
+    UTType.mpeg4Audio.identifier,
+    UTType.audio.identifier,
+    UTType.pdf.identifier,
+  ]
+
+  private final class ClipboardLoadState {
+    var item: NSSecureCoding?
+    var error: Error?
+  }
+
+  private static func readClipboardFiles(
+    providers: [NSItemProvider],
+    preferText: Bool
+  ) throws -> [[String: Any]] {
+    var files: [[String: Any]] = []
+    var total = 0
+    for provider in providers {
+      let remaining = clipboardMaxBytes - total
+      guard remaining > 0 else { throw clipboardError(2) }
+      if let url = try loadFileURL(from: provider) {
+        let data = try readData(from: url, limit: remaining)
+        let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+        files.append([
+          "name": url.lastPathComponent,
+          "mime": type?.preferredMIMEType ?? "application/octet-stream",
+          "bytes": FlutterStandardTypedData(bytes: data),
+        ])
+        total += data.count
+        continue
+      }
+      guard !preferText else { continue }
+      guard let payload = try loadPayload(from: provider, limit: remaining) else {
+        continue
+      }
+      files.append([
+        "name": payload.name,
+        "mime": payload.type.preferredMIMEType ?? "application/octet-stream",
+        "bytes": FlutterStandardTypedData(bytes: payload.data),
+      ])
+      total += payload.data.count
+    }
+    return files
+  }
+
+  private static func loadFileURL(from provider: NSItemProvider) throws -> URL? {
+    guard let identifier = provider.registeredTypeIdentifiers.first(where: {
+      UTType($0)?.conforms(to: .fileURL) == true
+    }) else {
+      return nil
+    }
+    guard let item = try loadItem(from: provider, typeIdentifier: identifier) else {
+      return nil
+    }
+    let url: URL?
+    if let value = item as? URL {
+      url = value
+    } else if let value = item as? NSURL {
+      url = value as URL
+    } else if let value = item as? Data {
+      url = URL(dataRepresentation: value, relativeTo: nil)
+    } else if let value = item as? String {
+      url = URL(string: value)
+    } else {
+      url = nil
+    }
+    guard let url, url.isFileURL else { return nil }
+    return url
+  }
+
+  private static func loadPayload(
+    from provider: NSItemProvider,
+    limit: Int
+  ) throws -> (data: Data, type: UTType, name: String)? {
+    var selected: (identifier: String, type: UTType, rank: Int, order: Int)?
+    for (order, identifier) in provider.registeredTypeIdentifiers.enumerated() {
+      guard let type = UTType(identifier), isAttachable(type) else { continue }
+      let candidate = (
+        identifier: identifier,
+        type: type,
+        rank: attachmentRank(type),
+        order: order
+      )
+      if selected == nil ||
+        candidate.rank < selected!.rank ||
+        (candidate.rank == selected!.rank && candidate.order < selected!.order) {
+        selected = candidate
+      }
+    }
+    guard let selected,
+      let item = try loadItem(from: provider, typeIdentifier: selected.identifier)
+    else {
+      return nil
+    }
+    let name = provider.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let image = item as? UIImage {
+      guard let data = image.pngData(), data.count <= limit else {
+        throw clipboardError(2)
+      }
+      return (
+        data: data,
+        type: .png,
+        name: name?.isEmpty == false
+          ? name!
+          : "clipboard.\(UTType.png.preferredFilenameExtension ?? "png")"
+      )
+    }
+    if let data = item as? Data {
+      guard data.count <= limit else { throw clipboardError(2) }
+      return (
+        data: data,
+        type: selected.type,
+        name: name?.isEmpty == false ? name! : clipboardName(selected.type)
+      )
+    }
+    let url: URL?
+    if let value = item as? URL {
+      url = value
+    } else if let value = item as? NSURL {
+      url = value as URL
+    } else {
+      url = nil
+    }
+    if let url, url.isFileURL {
+      let data = try readData(from: url, limit: limit)
+      let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+      return (
+        data: data,
+        type: type ?? selected.type,
+        name: url.lastPathComponent
+      )
+    }
+    return nil
+  }
+
+  private static func loadItem(
+    from provider: NSItemProvider,
+    typeIdentifier: String
+  ) throws -> NSSecureCoding? {
+    let semaphore = DispatchSemaphore(value: 0)
+    let state = ClipboardLoadState()
+    provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, error in
+      state.item = item
+      state.error = error
+      semaphore.signal()
+    }
+    guard semaphore.wait(timeout: .now() + 15) == .success else {
+      throw clipboardError(3, "读取剪贴板超时")
+    }
+    if let error = state.error { throw error }
+    return state.item
+  }
+
+  private static func readData(from url: URL, limit: Int) throws -> Data {
+    let accessing = url.startAccessingSecurityScopedResource()
+    defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+    let values = try url.resourceValues(forKeys: [
+      .fileSizeKey,
+      .isDirectoryKey,
+    ])
+    guard values.isDirectory != true else {
+      throw clipboardError(1, "暂不支持发送文件夹")
+    }
+    guard (values.fileSize ?? 0) <= limit else { throw clipboardError(2) }
+    guard let stream = InputStream(url: url) else {
+      throw clipboardError(3, "无法读取剪贴板文件")
+    }
+    stream.open()
+    defer { stream.close() }
+    var contents = Data()
+    var buffer = [UInt8](repeating: 0, count: 8192)
+    while true {
+      let count = stream.read(&buffer, maxLength: buffer.count)
+      if count < 0 {
+        throw stream.streamError ?? clipboardError(3, "无法读取剪贴板文件")
+      }
+      if count == 0 { break }
+      guard contents.count + count <= limit else { throw clipboardError(2) }
+      contents.append(contentsOf: buffer.prefix(count))
+    }
+    return contents
+  }
+
+  private static func isAttachable(_ type: UTType) -> Bool {
+    if type.conforms(to: .text) ||
+      type.conforms(to: .html) ||
+      type.conforms(to: .rtf) ||
+      type.conforms(to: .rtfd) ||
+      type.conforms(to: .webArchive) {
+      return false
+    }
+    if type.conforms(to: .image) ||
+      type.conforms(to: .movie) ||
+      type.conforms(to: .audio) ||
+      type.conforms(to: .pdf) ||
+      type.conforms(to: .archive) ||
+      type.conforms(to: .spreadsheet) ||
+      type.conforms(to: .presentation) {
+      return true
+    }
+    return type.conforms(to: .content) && type.preferredMIMEType != nil
+  }
+
+  private static func attachmentRank(_ type: UTType) -> Int {
+    if let index = clipboardTypeOrder.firstIndex(of: type.identifier) {
+      return index
+    }
+    if type.conforms(to: .image) { return 20 }
+    if type.conforms(to: .movie) { return 30 }
+    if type.conforms(to: .audio) { return 40 }
+    if type.conforms(to: .pdf) { return 50 }
+    return 60
+  }
+
+  private static func clipboardName(_ type: UTType) -> String {
+    "clipboard.\(type.preferredFilenameExtension ?? "bin")"
+  }
+
+  private static func clipboardError(
+    _ code: Int,
+    _ message: String = "剪贴板附件超过 64MB 限制"
+  ) -> NSError {
+    NSError(
+      domain: "clipboard",
+      code: code,
+      userInfo: [NSLocalizedDescriptionKey: message]
+    )
   }
 
   private func openFile(arguments: Any?, result: @escaping FlutterResult) {

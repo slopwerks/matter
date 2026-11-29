@@ -42,7 +42,12 @@ void main() {
       await pdf.writeAsString('%PDF-1.7');
       messenger.setMockMethodCallHandler(pasteboard, (call) async {
         expect(call.method, 'files');
-        return [image.uri.toString(), pdf.path, image.uri.toString()];
+        return [
+          image.uri.toString(),
+          image.path,
+          pdf.path,
+          image.uri.toString(),
+        ];
       });
       final files = await readClipboardAttachments();
       expect(files.map((file) => file.mimeType), [
@@ -89,24 +94,58 @@ void main() {
     },
   );
 
-  test(
-    'native MIME is preserved ahead of a misleading filename extension',
-    () async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      messenger.setMockMethodCallHandler(
-        native,
-        (_) async => [
-          {
-            'name': 'recording.txt',
-            'mime': 'video/mp4',
-            'bytes': Uint8List.fromList([1, 2, 3]),
-          },
-        ],
-      );
-      final files = await readClipboardAttachments();
-      expect(files.single.mimeType, 'video/mp4');
-    },
-  );
+  test('native MIME is preserved ahead of a misleading filename extension', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    messenger.setMockMethodCallHandler(
+      native,
+      (_) async => [
+        {
+          'name': 'report.docx',
+          'mime': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'bytes': Uint8List.fromList([0x50, 0x4b, 0x03, 0x04]),
+        },
+      ],
+    );
+    final files = await readClipboardAttachments();
+    expect(
+      files.single.mimeType,
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+  });
+
+  test('same-named native files keep distinct identities', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    messenger.setMockMethodCallHandler(
+      native,
+      (_) async => [
+        {
+          'name': 'photo.png',
+          'mime': 'image/png',
+          'bytes': Uint8List.fromList([1]),
+        },
+        {
+          'name': 'photo.png',
+          'mime': 'image/png',
+          'bytes': Uint8List.fromList([2]),
+        },
+      ],
+    );
+    final files = await readClipboardAttachments();
+    expect(files, hasLength(2));
+    expect(files.map((file) => file.path).toSet(), hasLength(2));
+  });
+
+  test('iOS native reads avoid the extra image clipboard fallback', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    var imageReads = 0;
+    messenger.setMockMethodCallHandler(native, (_) async => []);
+    messenger.setMockMethodCallHandler(pasteboard, (call) async {
+      if (call.method == 'image') imageReads++;
+      return Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]);
+    });
+    expect(await readClipboardAttachments(), isEmpty);
+    expect(imageReads, 0);
+  });
 
   test('image clipboard still produces an image attachment', () async {
     messenger.setMockMethodCallHandler(

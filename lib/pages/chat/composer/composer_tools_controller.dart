@@ -27,7 +27,6 @@ class ComposerToolsController {
     required this.isMounted,
     required this.textController,
     required this.totalMembers,
-    required this.inlineImages,
     required this.isDesktop,
     required this.keyboardMouse,
     required this.sourceLoading,
@@ -47,7 +46,6 @@ class ComposerToolsController {
   final bool Function() isMounted;
   final TextEditingController textController;
   final int Function() totalMembers;
-  final bool Function() inlineImages;
   final bool Function() isDesktop;
   final bool Function() keyboardMouse;
   final bool Function() sourceLoading;
@@ -68,25 +66,27 @@ class ComposerToolsController {
   bool composerOpen = false;
   bool _pickingImages = false;
 
-  Future<void> previewExternalFiles(List<XFile> files) async {
+  Future<void> previewExternalFiles(
+    List<XFile> files, {
+    bool waitForInlineRelease = true,
+  }) async {
     if (attachmentsOpen || files.isEmpty || !isMounted()) return;
     if ((ref.read(activeUserIdProvider) ?? '') != draftKey.userId ||
         draftKey.userId.isEmpty) {
       return;
     }
-    if (inlineImages() &&
-        files.every(
-          (file) =>
-              classifyAttachmentMime(
-                resolveAttachmentMime(file.name, file.mimeType),
-              ) ==
-              AttachmentMediaKind.image,
-        )) {
+    if (files.every(
+      (file) =>
+          classifyAttachmentMime(
+            resolveAttachmentMime(file.name, file.mimeType),
+          ) ==
+          AttachmentMediaKind.image,
+    )) {
       final pending = ref.read(composerAttachmentDraftProvider(draftKey));
       if (pending.isSending) return;
       final released = pending.stage(files);
       showKeyboard();
-      await released;
+      if (waitForInlineRelease) await released;
       return;
     }
     final hostContext = context();

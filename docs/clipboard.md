@@ -7,9 +7,10 @@ same attachment reader. Clipboard access happens only on an explicit paste.
 
 1. Prefer copied files to alternative text or image representations. A copied
    text file remains a file attachment; a copied URL remains editor text.
-2. Identify attachments using file signatures, native MIME metadata (when
-   available), and filename extensions. Images enter the image draft, videos
-   use the existing video attachment sender, and other files use the file sender.
+2. Identify attachments using native MIME metadata first, then file signatures
+   and filename extensions. File URIs are normalized before deduplication.
+   Images enter the image draft, videos use the existing video attachment
+   sender, and other files use the file sender.
 3. If no files exist, read clipboard image data, including PNG conversion of
    desktop bitmap formats provided by `pasteboard`.
 4. With no attachments, delegate to `EditableText.pasteText` so selection
@@ -30,7 +31,7 @@ payload to 64 MiB before returning bytes to Dart.
 | Windows | `pasteboard` supplies copied file paths and clipboard bitmap data. |
 | macOS | `pasteboard` supplies file URLs and PNG image representations. Sandbox or source-app permissions can still prevent access. |
 | Android | The app bridge reads clipboard `content://` and `file://` URIs, resolves display names/MIME with `ContentResolver`, and streams bounded bytes off the UI thread. |
-| iOS | The app bridge reads file URLs with scoped access and available image/video/audio/document data using Uniform Type Identifiers. |
+| iOS | The app bridge reads file URLs with scoped access. It prefers explicit image/video/audio/document representations, supports `UIImage` payloads, and ignores rich-text composite data so plain text can paste. Image-only clipboards are read natively, avoiding a second image read. |
 
 This does not add support for keyboard IME rich-content commits, OS share-sheet
 intents, remote file downloads, promised files or clipboard formats not exposed
@@ -57,8 +58,9 @@ and [content repository](https://spec.matrix.org/latest/client-server-api/#conte
 ## Verification
 
 Automated routing tests mock clipboard channels and use real temporary files:
-text fallback, multiple files, header-based MIME detection, copied text files,
-directory rejection, clipboard images, and Android/iOS binary payloads.
+text fallback, multiple files, URI deduplication, native MIME priority,
+header-based MIME detection, copied text files, directory rejection, clipboard
+images, Android/iOS binary payloads, and consecutive inline image pastes.
 
 On each target, manually paste a screenshot, a copied image file, a video file,
 a PDF and multiple files. Confirm preview type, filename, cancellation and

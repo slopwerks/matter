@@ -19,13 +19,19 @@ Future<List<XFile>> readClipboardAttachments() async {
         'readFiles',
       );
       if (items != null && items.isNotEmpty) {
-        return items.map((item) {
+        final files = <XFile>[];
+        for (final (index, item) in items.indexed) {
           final values = Map<String, dynamic>.from(item as Map);
           final bytes = values['bytes'] as Uint8List;
           final suggestedName = values['name'] as String;
+          final nativeMime = (values['mime'] as String?)?.trim();
           final mime = resolveAttachmentMime(
             suggestedName,
-            lookupMimeType('', headerBytes: bytes) ?? values['mime'] as String?,
+            nativeMime == null ||
+                    nativeMime.isEmpty ||
+                    nativeMime.toLowerCase() == 'application/octet-stream'
+                ? lookupMimeType('', headerBytes: bytes)
+                : nativeMime,
           );
           final extension = mime == null ? null : extensionFromMime(mime);
           final name = !suggestedName.contains('.') && extension != null
@@ -34,8 +40,19 @@ Future<List<XFile>> readClipboardAttachments() async {
           if (bytes.length > attachmentMaxBufferedBytes) {
             throw StateError('文件超过 64MB 限制');
           }
-          return XFile.fromData(bytes, name: name, path: name, mimeType: mime);
-        }).toList();
+          files.add(
+            XFile.fromData(
+              bytes,
+              name: name,
+              path: 'clipboard_${index}_$name',
+              mimeType: mime,
+            ),
+          );
+        }
+        return files;
+      }
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        return const [];
       }
     } on MissingPluginException {
       final image = await _readClipboardImage();
@@ -45,9 +62,11 @@ Future<List<XFile>> readClipboardAttachments() async {
     final paths = await Pasteboard.files();
     if (paths.isNotEmpty) {
       final files = <XFile>[];
-      for (final value in paths.toSet()) {
+      final seen = <String>{};
+      for (final value in paths) {
         final uri = Uri.tryParse(value);
         final path = uri?.scheme == 'file' ? uri!.toFilePath() : value;
+        if (!seen.add(path)) continue;
         final source = File(path);
         if (await FileSystemEntity.type(path) ==
             FileSystemEntityType.directory) {
