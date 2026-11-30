@@ -65,11 +65,13 @@ class _MatterAppState extends ConsumerState<MatterApp> {
   rust.ChatRoom? _selectedRoom;
   int? _nativeBackgroundToken;
   GlobalKey _selectedChatKey = GlobalKey();
+  var _selectedChatNavigator = GlobalKey<NavigatorState>();
   var _conversationNavigator = GlobalKey<NavigatorState>();
   bool _conversationRoutesOpen = false;
   String? _selectedMessageId;
   bool _waitingForSelectedRoomSync = false;
   late final DesktopRoomNavigation _desktopRoomNavigation;
+  late final NotificationRoomNavigation _notificationRoomNavigation;
   rust.Space? _selectedDesktopSpace;
   _DesktopRoomSource _desktopRoomSource = _DesktopRoomSource.allChats;
   int _navigationRevision = 0;
@@ -113,6 +115,8 @@ class _MatterAppState extends ConsumerState<MatterApp> {
     super.initState();
     _desktopRoomNavigation = ref.read(desktopRoomNavigationProvider)
       ..open = _openRoomInPane;
+    _notificationRoomNavigation = ref.read(notificationRoomNavigationProvider)
+      ..open = _openRoomFromNotification;
     _verificationTimer = Timer.periodic(
       const Duration(seconds: 1),
       (_) => _checkIncomingVerification(),
@@ -127,6 +131,9 @@ class _MatterAppState extends ConsumerState<MatterApp> {
     _verificationTimer?.cancel();
     if (_desktopRoomNavigation.open == _openRoomInPane) {
       _desktopRoomNavigation.open = null;
+    }
+    if (_notificationRoomNavigation.open == _openRoomFromNotification) {
+      _notificationRoomNavigation.open = null;
     }
     _tabPosition.dispose();
     super.dispose();
@@ -326,6 +333,65 @@ class _MatterAppState extends ConsumerState<MatterApp> {
     final shellRoute = ModalRoute.of(context);
     Navigator.of(context).popUntil((route) => route == shellRoute);
     return true;
+  }
+
+  Future<bool> _openRoomFromNotification(
+    rust.ChatRoom room, {
+    String? messageId,
+  }) async {
+    if (!mounted) return false;
+    final usesInShellNavigation =
+        _usesDesktopLayout ||
+        Theme.of(context).platform == TargetPlatform.android;
+    if (!usesInShellNavigation) {
+      if (_selectedRoom != null) {
+        _clearSelectedRoom();
+      }
+      return false;
+    }
+    _navigationRevision++;
+    final account = ref.read(activeUserIdProvider);
+    final revision = _navigationRevision;
+    final needsTabSwitch = ref.read(navigationIndexProvider) != 0;
+    final needsStateReset =
+        _desktopRoomSource != _DesktopRoomSource.allChats ||
+        _selectedDesktopSpace != null ||
+        _showRoomDetails ||
+        _materialDetailsVisible == true;
+    if (needsTabSwitch) {
+      ref.read(navigationIndexProvider.notifier).value = 0;
+    }
+    if (needsStateReset) {
+      setState(() {
+        _desktopRoomSource = _DesktopRoomSource.allChats;
+        _selectedDesktopSpace = null;
+        _showRoomDetails = false;
+        if (_materialDetailsVisible == true) {
+          _materialDetailsVisible = null;
+        }
+        if (needsTabSwitch) {
+          _tabPosition.value = 0;
+        }
+      });
+    } else if (needsTabSwitch) {
+      _tabPosition.value = 0;
+    }
+    _conversationNavigator.currentState?.popUntil((route) => route.isFirst);
+    _selectedChatNavigator.currentState?.popUntil(
+      (route) => route.settings is Page,
+    );
+    if (needsTabSwitch) {
+      // Wait until the chat list tab has painted before capturing the native
+      // predictive-back background or replacing the selected chat route.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted ||
+          revision != _navigationRevision ||
+          account != ref.read(activeUserIdProvider)) {
+        return false;
+      }
+    }
+    await _selectRoom(room, messageId: messageId);
+    return mounted && account == ref.read(activeUserIdProvider);
   }
 
   Future<void> _selectRoom(rust.ChatRoom room, {String? messageId}) async {
@@ -589,6 +655,7 @@ class _MatterAppState extends ConsumerState<MatterApp> {
     _lastActiveUserId = activeUserId;
     if (previousUserId != activeUserId) {
       _conversationNavigator = GlobalKey<NavigatorState>();
+      _selectedChatNavigator = GlobalKey<NavigatorState>();
       _conversationRoutesOpen = false;
     }
     if (_startupAccount != activeUserId) {
@@ -753,6 +820,7 @@ class _MatterAppState extends ConsumerState<MatterApp> {
     if (!android) return shell;
     return SelectedChatNavigator(
       key: ValueKey(ref.watch(activeUserIdProvider)),
+      navigatorKey: _selectedChatNavigator,
       roomId: _selectedRoom?.id,
       nativeBackgroundToken: _nativeBackgroundToken,
       active: navigationIndex == 0,
@@ -898,6 +966,7 @@ class _MatterAppState extends ConsumerState<MatterApp> {
     directMessagesOnly: _desktopRoomSource == _DesktopRoomSource.directMessages,
     ungroupedRoomsOnly: _desktopRoomSource == _DesktopRoomSource.ungroupedRooms,
     spaceId: _selectedDesktopSpace?.id,
+    autoSelectFirstRoom: false,
     showFloatingActionButton: showFloatingActionButton,
     onRoomSelected: Theme.of(context).platform == TargetPlatform.android
         ? _selectRoom

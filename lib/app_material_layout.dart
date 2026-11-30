@@ -144,6 +144,7 @@ extension _MaterialAppLayout on _MatterAppState {
         pages: [
           MaterialConversationLayout(
             navigator: _conversationNavigator,
+            chatNavigatorKey: _selectedChatNavigator,
             onChatPopped: _clearSelectedRoom,
             nativeBackgroundToken: _nativeBackgroundToken,
             routesOpen: _conversationRoutesOpen,

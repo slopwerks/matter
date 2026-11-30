@@ -22,3 +22,18 @@ class DesktopRoomNavigation {
 final desktopRoomNavigationProvider = Provider<DesktopRoomNavigation>(
   (ref) => DesktopRoomNavigation(),
 );
+
+/// Allows background notification opens to select a room inside the app shell
+/// instead of pushing a duplicate chat route onto the root navigator.
+typedef OpenNotificationRoom = Future<bool> Function(
+  rust.ChatRoom room, {
+  String? messageId,
+});
+
+class NotificationRoomNavigation {
+  OpenNotificationRoom? open;
+}
+
+final notificationRoomNavigationProvider = Provider<NotificationRoomNavigation>(
+  (ref) => NotificationRoomNavigation(),
+);

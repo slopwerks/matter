@@ -35,12 +35,7 @@ class CompactCapsuleTransition extends StatefulWidget {
     final motion = context
         .dependOnInheritedWidgetOfExactType<_CapsuleScope>()
         ?.motion;
-    return _CapsuleSurface(
-      key: composer ? motion?._editorKey : motion?._dockKey,
-      motion: motion,
-      composer: composer,
-      child: child,
-    );
+    return _CapsuleSurface(motion: motion, composer: composer, child: child);
   }
 
   @override
@@ -58,14 +53,39 @@ class PrimaryCapsuleEditor extends InheritedWidget {
 
 class _CapsuleMotion extends State<CompactCapsuleTransition>
     with TickerProviderStateMixin {
-  // Each endpoint owns a distinct key so switching never reparents the editor.
-  final _dockKey = GlobalKey();
-  final _editorKey = GlobalKey();
+  // Track attached endpoints instead of a single GlobalKey so replacing one
+  // chat route with another during layout cannot double-claim a key.
+  final List<_RenderCapsule> _editorBoxes = [];
+  _RenderCapsule? _dockBox;
   late final _space = AnimationController.unbounded(vsync: this, value: 1);
   late final _fade = AnimationController(vsync: this, value: 1);
   late final _ticks = Listenable.merge([_space, _fade]);
   Rect? _origin;
   bool _reduce = false;
+
+  _RenderCapsule? get _activeEditorBox {
+    for (var i = _editorBoxes.length - 1; i >= 0; i--) {
+      final box = _editorBoxes[i];
+      if (box.attached) return box;
+    }
+    return null;
+  }
+
+  void _registerSurface(_RenderCapsule box, {required bool composer}) {
+    if (composer) {
+      if (!_editorBoxes.contains(box)) _editorBoxes.add(box);
+    } else {
+      _dockBox = box;
+    }
+  }
+
+  void _unregisterSurface(_RenderCapsule box, {required bool composer}) {
+    if (composer) {
+      _editorBoxes.remove(box);
+    } else if (identical(_dockBox, box)) {
+      _dockBox = null;
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -91,8 +111,7 @@ class _CapsuleMotion extends State<CompactCapsuleTransition>
       return;
     }
     if (oldWidget.chatOpen == widget.chatOpen) return;
-    final previous = oldWidget.chatOpen ? _editorKey : _dockKey;
-    final box = previous.currentContext?.findRenderObject() as _RenderCapsule?;
+    final box = oldWidget.chatOpen ? _activeEditorBox : _dockBox;
     final motion = context.tokens.motion;
     final spring = motion.pressSpring;
     if (box == null || !box.hasSize || box.size.isEmpty || spring == null) {
@@ -127,7 +146,6 @@ class _CapsuleScope extends InheritedWidget {
 
 class _CapsuleSurface extends SingleChildRenderObjectWidget {
   const _CapsuleSurface({
-    super.key,
     required this.motion,
     required this.composer,
     required super.child,
@@ -147,7 +165,7 @@ class _CapsuleSurface extends SingleChildRenderObjectWidget {
       _configure(context, renderObject);
 
   void _configure(BuildContext context, _RenderCapsule box) {
-    box.motion = motion;
+    box.configure(motion: motion, composer: composer);
     box.sourceColor = composer
         ? context.neu.glassFill
         : Theme.of(context).colorScheme.surfaceContainerHigh;
@@ -161,22 +179,32 @@ class _RenderCapsule extends RenderProxyBox {
   late Color sourceColor;
   late double sourceRadius, targetRadius;
   _CapsuleMotion? _motion;
-  set motion(_CapsuleMotion? value) {
-    if (value == _motion) return;
-    if (attached) _motion?._ticks.removeListener(markNeedsPaint);
-    _motion = value;
-    if (attached) _motion?._ticks.addListener(markNeedsPaint);
+  bool _composer = false;
+  void configure({required _CapsuleMotion? motion, required bool composer}) {
+    if (identical(motion, _motion) && composer == _composer) return;
+    if (attached) {
+      _motion?._ticks.removeListener(markNeedsPaint);
+      _motion?._unregisterSurface(this, composer: _composer);
+    }
+    _motion = motion;
+    _composer = composer;
+    if (attached) {
+      _motion?._ticks.addListener(markNeedsPaint);
+      _motion?._registerSurface(this, composer: _composer);
+    }
   }
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _motion?._ticks.addListener(markNeedsPaint);
+    _motion?._registerSurface(this, composer: _composer);
   }
 
   @override
   void detach() {
     _motion?._ticks.removeListener(markNeedsPaint);
+    _motion?._unregisterSurface(this, composer: _composer);
     super.detach();
   }
 

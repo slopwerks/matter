@@ -663,6 +663,7 @@ class MaterialConversationLayout extends StatefulWidget {
     required this.onCloseSupporting,
     this.onChatPopped,
     this.nativeBackgroundToken,
+    this.chatNavigatorKey,
   });
 
   final MaterialWindowClass window;
@@ -677,6 +678,7 @@ class MaterialConversationLayout extends StatefulWidget {
   final VoidCallback onCloseSupporting;
   final VoidCallback? onChatPopped;
   final int? nativeBackgroundToken;
+  final GlobalKey<NavigatorState>? chatNavigatorKey;
 
   @override
   State<MaterialConversationLayout> createState() =>
@@ -753,6 +755,7 @@ class _MaterialConversationLayoutState extends State<MaterialConversationLayout>
                           children: [
                             if (android)
                               SelectedChatNavigator(
+                                navigatorKey: widget.chatNavigatorKey,
                                 roomId: widget.roomId,
                                 nativeBackgroundToken:
                                     widget.nativeBackgroundToken,

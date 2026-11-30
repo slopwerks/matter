@@ -589,6 +589,9 @@ class FcmPushRuntime {
   final notifications = FlutterLocalNotificationsPlugin();
   final _opened = StreamController<PushTarget>.broadcast();
   Stream<PushTarget> get opened => _opened.stream;
+
+  @visibleForTesting
+  void emitOpenedForTest(PushTarget target) => _opened.add(target);
   PushTarget? initialTarget;
   String? initializationError;
   FirebaseClientConfig? configuration;
