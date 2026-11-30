@@ -72,7 +72,15 @@ async fn set_rules(
         .entry("room")
         .or_insert_with(|| serde_json::json!([]));
     if let Some(mode) = mode {
-        if mode == "mute" {
+        if mode == "master" {
+            let master = rules["override"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|rule| rule["rule_id"] == ".m.rule.master")
+                .unwrap();
+            master["enabled"] = serde_json::json!(true);
+        } else if mode == "mute" {
             rules["override"].as_array_mut().unwrap().insert(
                 0,
                 serde_json::json!({
@@ -245,7 +253,7 @@ async fn sticker_notification_respects_room_modes_before_reaching_dart() {
         install_test_client(&client).await;
         let room_id = room_id!("!desktop-sticker-mode:localhost");
         join_room(&server, &client, room_id).await;
-        // A matching sticker rule must not override the room"s restrictive mode.
+        // A matching sticker rule must not override the room's restrictive mode.
         set_rules(&server, &client, room_id, Some(mode), true).await;
         let settings = client.notification_settings().await;
         assert_eq!(
@@ -268,6 +276,39 @@ async fn sticker_notification_respects_room_modes_before_reaching_dart() {
             "{mode} stickers must be filtered in Rust even without a Dart room cache"
         );
     }
+}
+
+#[tokio::test]
+async fn sticker_notification_respects_global_mute() {
+    let _guard = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+    install_test_client(&client).await;
+    let room_id = room_id!("!desktop-sticker-master:localhost");
+    join_room(&server, &client, room_id).await;
+    set_rules(&server, &client, room_id, Some("master"), false).await;
+    let settings = client.notification_settings().await;
+    assert!(settings
+        .is_push_rule_enabled(RuleKind::Override, PredefinedOverrideRuleId::Master)
+        .await
+        .unwrap());
+    assert_eq!(
+        settings
+            .get_default_room_notification_mode(IsEncrypted::No, IsOneToOne::Yes)
+            .await,
+        RoomNotificationMode::AllMessages,
+        "room defaults alone do not include the global mute switch",
+    );
+    let mut received = EVENTS.subscribe();
+    send_sticker(&server, &client, room_id).await;
+    assert!(
+        matches!(
+            received.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ),
+        "global mute must suppress the sticker fallback even in an AllMessages room",
+    );
 }
 
 #[tokio::test]

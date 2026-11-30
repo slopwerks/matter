@@ -3,7 +3,10 @@
 use flutter_rust_bridge::frb;
 use matrix_sdk::{
     notification_settings::{IsEncrypted, IsOneToOne, RoomNotificationMode},
-    ruma::{events::sticker::OriginalSyncStickerEvent, push::Action},
+    ruma::{
+        events::sticker::OriginalSyncStickerEvent,
+        push::{Action, PredefinedOverrideRuleId, RuleKind},
+    },
     Client, Room,
 };
 use once_cell::sync::Lazy;
@@ -129,6 +132,13 @@ async fn deliver(
     if event["type"] == "m.sticker" {
         let settings =
             notification_settings_for(client, &identity.user_id, Some(identity.instance_id)).await;
+        if settings
+            .is_push_rule_enabled(RuleKind::Override, PredefinedOverrideRuleId::Master)
+            .await
+            == Ok(true)
+        {
+            return;
+        }
         let mode = match settings
             .get_user_defined_room_notification_mode(room.room_id())
             .await
