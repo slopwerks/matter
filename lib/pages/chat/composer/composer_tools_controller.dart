@@ -66,7 +66,10 @@ class ComposerToolsController {
   bool composerOpen = false;
   bool _pickingImages = false;
 
-  Future<void> previewExternalFiles(List<XFile> files) async {
+  Future<void> previewExternalFiles(
+    List<XFile> files, {
+    bool waitForInlineRelease = true,
+  }) async {
     if (attachmentsOpen || files.isEmpty || !isMounted()) return;
     if ((ref.read(activeUserIdProvider) ?? '') != draftKey.userId ||
         draftKey.userId.isEmpty) {
@@ -83,7 +86,7 @@ class ComposerToolsController {
       if (pending.isSending) return;
       final released = pending.stage(files);
       showKeyboard();
-      await released;
+      if (waitForInlineRelease) await released;
       return;
     }
     final hostContext = context();

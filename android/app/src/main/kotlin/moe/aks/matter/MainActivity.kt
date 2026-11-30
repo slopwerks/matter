@@ -99,6 +99,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ClipboardBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         routeBackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moe.aks.matter/route_back").also { channel ->
             if (Build.VERSION.SDK_INT >= 34) {
                 routeBack?.dispose()
