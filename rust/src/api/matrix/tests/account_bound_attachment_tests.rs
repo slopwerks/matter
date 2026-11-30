@@ -1,19 +1,19 @@
+use super::test_support::{AccountTestState, ACCOUNT_TEST_LOCK};
 use super::*;
 use matrix_sdk::ruma::{profile::ProfileFieldName, UserId};
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 
-static ACCOUNT_API_TEST_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
-
 #[tokio::test]
 async fn account_bound_apis_reject_a_switched_account_before_access() {
-    let _test_lock = ACCOUNT_API_TEST_LOCK.lock().await;
+    let _test_lock = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
     let user_id = client.user_id().unwrap().to_string();
-    let (previous_active, previous_entry) = {
+    {
         let _lifecycle = SYNC_LIFECYCLE.write().await;
-        let active = ACTIVE_USER.write().await.replace(user_id.clone());
-        let entry = CLIENTS.write().await.insert(
+        *ACTIVE_USER.write().await = Some(user_id.clone());
+        CLIENTS.write().await.insert(
             user_id.clone(),
             ClientEntry {
                 client,
@@ -23,8 +23,7 @@ async fn account_bound_apis_reject_a_switched_account_before_access() {
                 room_key_task: tokio::spawn(std::future::pending()),
             },
         );
-        (active, entry)
-    };
+    }
     let wrong = "@wrong:example.org".to_owned();
     let room = "!missing:example.org".to_owned();
     let results = [
@@ -89,15 +88,6 @@ async fn account_bound_apis_reject_a_switched_account_before_access() {
             .map(|_| ()),
     ];
     let unknown_recovery = enable_encryption_recovery(None, Some(user_id.clone())).await;
-    {
-        let _lifecycle = SYNC_LIFECYCLE.write().await;
-        *ACTIVE_USER.write().await = previous_active;
-        let entry = CLIENTS.write().await.remove(&user_id).unwrap();
-        entry.room_key_task.abort();
-        if let Some(previous_entry) = previous_entry {
-            CLIENTS.write().await.insert(user_id, previous_entry);
-        }
-    }
     assert!(unknown_recovery
         .unwrap_err()
         .contains("恢复配置已存在或状态尚未确认"));
@@ -109,7 +99,8 @@ async fn account_bound_apis_reject_a_switched_account_before_access() {
 
 #[tokio::test]
 async fn adding_account_token_login_preserves_original_crypto_and_cancel_is_isolated() {
-    let _test_lock = ACCOUNT_API_TEST_LOCK.lock().await;
+    let _test_lock = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
     let active_server = MatrixMockServer::new().await;
     let pending_server = MatrixMockServer::new().await;
     let client = active_server
@@ -123,11 +114,10 @@ async fn adding_account_token_login_preserves_original_crypto_and_cancel_is_isol
         .await;
     let user_id = client.user_id().unwrap().to_string();
     let fingerprint = client.encryption().ed25519_key().await.unwrap();
-    let previous_status = get_connection_status();
-    let (previous_active, previous_entry, previous_pending, previous_relogin) = {
+    {
         let _lifecycle = SYNC_LIFECYCLE.write().await;
-        let active = ACTIVE_USER.write().await.replace(user_id.clone());
-        let entry = CLIENTS.write().await.insert(
+        *ACTIVE_USER.write().await = Some(user_id.clone());
+        CLIENTS.write().await.insert(
             user_id.clone(),
             ClientEntry {
                 client,
@@ -137,10 +127,7 @@ async fn adding_account_token_login_preserves_original_crypto_and_cancel_is_isol
                 room_key_task: tokio::spawn(std::future::pending()),
             },
         );
-        let pending = PENDING.write().await.take();
-        let relogin = SESSION_RELOGIN.write().await.take();
-        (active, entry, pending, relogin)
-    };
+    }
     let data_dir = std::env::temp_dir().join(format!(
         "matter-add-account-{}-{}",
         std::process::id(),
@@ -179,24 +166,7 @@ async fn adding_account_token_login_preserves_original_crypto_and_cancel_is_isol
     let pending_cleared = PENDING.read().await.is_none()
         && !build_sdk_data_dir(data_dir.to_str().unwrap(), None).exists();
     let bob_store_preserved = build_sdk_data_dir(data_dir.to_str().unwrap(), Some(&bob)).exists();
-    {
-        let _lifecycle = SYNC_LIFECYCLE.write().await;
-        *ACTIVE_USER.write().await = previous_active.clone();
-        *PENDING.write().await = previous_pending;
-        *SESSION_RELOGIN.write().await = previous_relogin;
-        let mut clients = CLIENTS.write().await;
-        if let Some(entry) = clients.remove(&bob) {
-            entry.room_key_task.abort();
-        }
-        let entry = clients.remove(&user_id).unwrap();
-        entry.room_key_task.abort();
-        if let Some(previous_entry) = previous_entry {
-            clients.insert(user_id.clone(), previous_entry);
-        }
-        drop(clients);
-        set_subscription_user(previous_active).await;
-        set_connection_status(previous_status);
-    }
+    drop(_state);
     let _ = tokio::fs::remove_dir_all(data_dir).await;
     assert!(result.unwrap().success);
     assert_eq!(bob_session.user_id, bob);
@@ -215,7 +185,8 @@ async fn adding_account_token_login_preserves_original_crypto_and_cancel_is_isol
 
 #[tokio::test]
 async fn adding_existing_account_with_token_never_revokes_imported_credentials() {
-    let _test_lock = ACCOUNT_API_TEST_LOCK.lock().await;
+    let _test_lock = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
     let server = MatrixMockServer::new().await;
     let user_id = "@existing-add-token:example.org".to_owned();
     let client = server
@@ -228,10 +199,10 @@ async fn adding_existing_account_with_token_never_revokes_imported_credentials()
         .build()
         .await;
     let fingerprint = client.encryption().ed25519_key().await.unwrap();
-    let (previous_active, previous_entry, previous_pending) = {
+    {
         let _lifecycle = SYNC_LIFECYCLE.write().await;
-        let active = ACTIVE_USER.write().await.replace(user_id.clone());
-        let entry = CLIENTS.write().await.insert(
+        *ACTIVE_USER.write().await = Some(user_id.clone());
+        CLIENTS.write().await.insert(
             user_id.clone(),
             ClientEntry {
                 client,
@@ -241,9 +212,7 @@ async fn adding_existing_account_with_token_never_revokes_imported_credentials()
                 room_key_task: tokio::spawn(std::future::pending()),
             },
         );
-        let pending = PENDING.write().await.take();
-        (active, entry, pending)
-    };
+    }
     let data_dir = std::env::temp_dir().join(format!(
         "matter-duplicate-token-{}-{}",
         std::process::id(),
@@ -277,19 +246,7 @@ async fn adding_existing_account_with_token_never_revokes_imported_credentials()
         .count();
     let original_session = get_session().await.unwrap();
     let current_fingerprint = get_client().await.unwrap().encryption().ed25519_key().await;
-    {
-        let _lifecycle = SYNC_LIFECYCLE.write().await;
-        *ACTIVE_USER.write().await = previous_active;
-        *PENDING.write().await = previous_pending;
-        let entry = CLIENTS.write().await.remove(&user_id).unwrap();
-        entry.room_key_task.abort();
-        if let Some(previous_entry) = previous_entry {
-            CLIENTS
-                .write()
-                .await
-                .insert(user_id.clone(), previous_entry);
-        }
-    }
+    drop(_state);
     let _ = tokio::fs::remove_dir_all(data_dir).await;
     for result in results {
         assert!(result.unwrap_err().contains("已登录"));
@@ -304,7 +261,8 @@ async fn adding_existing_account_with_token_never_revokes_imported_credentials()
 
 #[tokio::test]
 async fn adding_account_password_login_uses_pending_homeserver() {
-    let _test_lock = ACCOUNT_API_TEST_LOCK.lock().await;
+    let _test_lock = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
     let active_server = MatrixMockServer::new().await;
     let pending_server = MatrixMockServer::new().await;
     let client = active_server
@@ -319,10 +277,10 @@ async fn adding_account_password_login_uses_pending_homeserver() {
     let user_id = client.user_id().unwrap().to_string();
     let fingerprint = client.encryption().ed25519_key().await.unwrap();
     let pending_client = pending_server.client_builder().unlogged().build().await;
-    let (previous_active, previous_entry, previous_pending) = {
+    {
         let _lifecycle = SYNC_LIFECYCLE.write().await;
-        let active = ACTIVE_USER.write().await.replace(user_id.clone());
-        let entry = CLIENTS.write().await.insert(
+        *ACTIVE_USER.write().await = Some(user_id.clone());
+        CLIENTS.write().await.insert(
             user_id.clone(),
             ClientEntry {
                 client,
@@ -332,14 +290,13 @@ async fn adding_account_password_login_uses_pending_homeserver() {
                 room_key_task: tokio::spawn(std::future::pending()),
             },
         );
-        let pending = PENDING.write().await.replace(PendingEntry {
+        *PENDING.write().await = Some(PendingEntry {
             client: pending_client,
             data_dir: String::new(),
             homeserver_url: pending_server.uri(),
             search_index_key: String::new(),
         });
-        (active, entry, pending)
-    };
+    }
     active_server
         .mock_login()
         .error_unknown_token(false)
@@ -355,19 +312,6 @@ async fn adding_account_password_login_uses_pending_homeserver() {
     let result = login_with_password("bob".into(), "wrong-password".into()).await;
     let current_user = get_active_user_id().await;
     let current_fingerprint = get_client().await.unwrap().encryption().ed25519_key().await;
-    {
-        let _lifecycle = SYNC_LIFECYCLE.write().await;
-        *ACTIVE_USER.write().await = previous_active;
-        *PENDING.write().await = previous_pending;
-        let entry = CLIENTS.write().await.remove(&user_id).unwrap();
-        entry.room_key_task.abort();
-        if let Some(previous_entry) = previous_entry {
-            CLIENTS
-                .write()
-                .await
-                .insert(user_id.clone(), previous_entry);
-        }
-    }
     assert!(!result.unwrap().success);
     assert_eq!(current_user, Some(user_id));
     assert_eq!(current_fingerprint, Some(fingerprint));
@@ -386,20 +330,19 @@ async fn adding_account_password_login_uses_pending_homeserver() {
 /// only `SYNC_LIFECYCLE`) while the guarded one waits and cannot run.
 #[tokio::test]
 async fn cancel_pending_login_cannot_race_an_in_flight_create_client() {
-    let _test_lock = ACCOUNT_API_TEST_LOCK.lock().await;
+    let _test_lock = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
     let server = MatrixMockServer::new().await;
     let pending_client = server.client_builder().unlogged().build().await;
-    let (previous_pending, previous_active) = {
+    {
         let _lifecycle = SYNC_LIFECYCLE.write().await;
-        let previous_pending = PENDING.write().await.replace(PendingEntry {
+        *PENDING.write().await = Some(PendingEntry {
             client: pending_client,
             data_dir: String::new(),
             homeserver_url: server.uri(),
             search_index_key: String::new(),
         });
-        let previous_active = ACTIVE_USER.write().await.clone();
-        (previous_pending, previous_active)
-    };
+    }
 
     // Stand in for a `create_client` that is inside its build: it holds
     // the pending-login lifecycle lock for the whole staging window.
@@ -410,12 +353,6 @@ async fn cancel_pending_login_cannot_race_an_in_flight_create_client() {
     drop(staging);
     let cancel_result = cancel.await.unwrap();
     let pending_after = PENDING.read().await.is_none();
-
-    {
-        let _lifecycle = SYNC_LIFECYCLE.write().await;
-        *PENDING.write().await = previous_pending;
-        *ACTIVE_USER.write().await = previous_active;
-    }
 
     assert!(
         !cancelled_while_staging,
@@ -429,7 +366,8 @@ async fn cancel_pending_login_cannot_race_an_in_flight_create_client() {
 #[tokio::test]
 async fn soft_logout_relogin_preserves_device_and_cross_signing_keys() {
     use matrix_sdk::test_utils::mocks::LoginResponseTemplate200;
-    let _test_lock = ACCOUNT_API_TEST_LOCK.lock().await;
+    let _test_lock = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
     let server = MatrixMockServer::new().await;
     server.mock_versions().ok().mount().await;
     let user_id = matrix_sdk::ruma::owned_user_id!("@alice:example.org");
@@ -468,10 +406,10 @@ async fn soft_logout_relogin_preserves_device_and_cross_signing_keys() {
     };
     let marker = sdk_dir.join("cached-local-state");
     tokio::fs::write(&marker, b"preserve cache").await.unwrap();
-    let (previous_active, previous_entry) = {
+    {
         let _lifecycle = SYNC_LIFECYCLE.write().await;
-        let active = ACTIVE_USER.write().await.replace(user_id.to_string());
-        let entry = CLIENTS.write().await.insert(
+        *ACTIVE_USER.write().await = Some(user_id.to_string());
+        CLIENTS.write().await.insert(
             user_id.to_string(),
             ClientEntry {
                 client,
@@ -481,8 +419,7 @@ async fn soft_logout_relogin_preserves_device_and_cross_signing_keys() {
                 room_key_task: tokio::spawn(std::future::pending()),
             },
         );
-        (active, entry)
-    };
+    }
     reset_connection_status();
     server
         .mock_get_profile_field(&user_id, ProfileFieldName::DisplayName)
@@ -588,22 +525,7 @@ async fn soft_logout_relogin_preserves_device_and_cross_signing_keys() {
         .unwrap();
     let restored_session = client.matrix_auth().session().unwrap();
     drop(client);
-    {
-        let _lifecycle = SYNC_LIFECYCLE.write().await;
-        *ACTIVE_USER.write().await = previous_active;
-        let entry = CLIENTS.write().await.remove(user_id.as_str()).unwrap();
-        let (client, _) = entry.into_client_and_data_dir().await;
-        drop(client);
-        if let Some(previous_entry) = previous_entry {
-            CLIENTS
-                .write()
-                .await
-                .insert(user_id.to_string(), previous_entry);
-        }
-        reset_connection_status();
-        *SESSION_RELOGIN.write().await = None;
-        set_subscription_user(None).await;
-    }
+    drop(_state);
     assert!(resumed.success);
     assert_eq!(restored_session.meta.device_id, device_id);
     assert_eq!(restored_session.tokens.access_token, "new-access");
@@ -624,7 +546,8 @@ async fn soft_logout_relogin_preserves_device_and_cross_signing_keys() {
 
 #[tokio::test]
 async fn profile_authentication_failure_is_sticky_and_blocks_sync_restart() {
-    let _test_lock = ACCOUNT_API_TEST_LOCK.lock().await;
+    let _test_lock = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
     let user_id = client.user_id().unwrap().to_owned();
@@ -638,10 +561,10 @@ async fn profile_authentication_failure_is_sticky_and_blocks_sync_restart() {
     tokio::fs::create_dir_all(&data_dir).await.unwrap();
     let marker = data_dir.join("cached-session-data");
     tokio::fs::write(&marker, b"preserve cache").await.unwrap();
-    let (previous_active, previous_entry, previous_status) = {
+    {
         let _lifecycle = SYNC_LIFECYCLE.write().await;
-        let active = ACTIVE_USER.write().await.replace(user_id.to_string());
-        let entry = CLIENTS.write().await.insert(
+        *ACTIVE_USER.write().await = Some(user_id.to_string());
+        CLIENTS.write().await.insert(
             user_id.to_string(),
             ClientEntry {
                 client,
@@ -651,8 +574,7 @@ async fn profile_authentication_failure_is_sticky_and_blocks_sync_restart() {
                 room_key_task: tokio::spawn(std::future::pending()),
             },
         );
-        (active, entry, get_connection_status())
-    };
+    }
     reset_connection_status();
     let valid_session_error = prepare_session_relogin(user_id.to_string())
         .await
@@ -701,20 +623,7 @@ async fn profile_authentication_failure_is_sticky_and_blocks_sync_restart() {
     let active_cleared = ACTIVE_USER.read().await.is_none();
     let client_removed = !CLIENTS.read().await.contains_key(user_id.as_str());
     let cache = tokio::fs::read(&marker).await.unwrap();
-    {
-        let _lifecycle = SYNC_LIFECYCLE.write().await;
-        *ACTIVE_USER.write().await = previous_active;
-        if let Some(entry) = CLIENTS.write().await.remove(user_id.as_str()) {
-            entry.room_key_task.abort();
-        }
-        if let Some(previous_entry) = previous_entry {
-            CLIENTS
-                .write()
-                .await
-                .insert(user_id.to_string(), previous_entry);
-        }
-        *CONNECTION_STATE.write().unwrap() = previous_status;
-    }
+    drop(_state);
     tokio::fs::remove_dir_all(&data_dir).await.unwrap();
     assert!(valid_session_error.contains("尚未失效"));
     assert!(wrong_account_error.contains("当前账号已切换"));

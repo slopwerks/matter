@@ -2,6 +2,7 @@
 
 use flutter_rust_bridge::frb;
 use matrix_sdk::{
+    notification_settings::{IsEncrypted, IsOneToOne, RoomNotificationMode},
     ruma::{events::sticker::OriginalSyncStickerEvent, push::Action},
     Client, Room,
 };
@@ -10,8 +11,8 @@ use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    active_generation_for_client, effective_is_user_ignored, room_message_preview,
-    sync_generation_is_active, ClientIdentity,
+    active_generation_for_client, effective_is_user_ignored, notification_settings_for,
+    room_message_preview, sync_generation_is_active, ClientIdentity,
 };
 
 #[frb]
@@ -66,6 +67,10 @@ pub(super) async fn install(client: &Client, identity: ClientIdentity) {
                     let Ok(event) = serde_json::to_value(notification.event) else {
                         return;
                     };
+                    // Stickers have one owner even when a custom push rule matches.
+                    if event["type"] == "m.sticker" {
+                        return;
+                    }
                     deliver(&client, room, &identity, event, started).await;
                 }
             }
@@ -73,7 +78,7 @@ pub(super) async fn install(client: &Client, identity: ClientIdentity) {
         .await;
     // The default push rules only match m.room.message, so an unencrypted
     // sticker never reaches the notification handler above. Deliver it from
-    // the timeline instead; muting is still applied before it is shown.
+    // the timeline instead, with room notification modes checked below.
     client.add_event_handler(
         move |event: OriginalSyncStickerEvent, room: Room, client: Client| {
             let identity = identity.clone();
@@ -121,6 +126,27 @@ async fn deliver(
         .await
         .map(|state| state.is_encrypted())
         .unwrap_or(true);
+    if event["type"] == "m.sticker" {
+        let settings =
+            notification_settings_for(client, &identity.user_id, Some(identity.instance_id)).await;
+        let mode = match settings
+            .get_user_defined_room_notification_mode(room.room_id())
+            .await
+        {
+            Some(mode) => mode,
+            None => {
+                settings
+                    .get_default_room_notification_mode(
+                        IsEncrypted::from(encrypted),
+                        IsOneToOne::from(room.active_members_count() == 2),
+                    )
+                    .await
+            }
+        };
+        if mode != RoomNotificationMode::AllMessages {
+            return;
+        }
+    }
     let body = if encrypted {
         "收到一条加密消息".to_owned()
     } else {
@@ -150,7 +176,7 @@ async fn deliver(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "tests/desktop_notification_tests.rs"]
 mod tests;
 

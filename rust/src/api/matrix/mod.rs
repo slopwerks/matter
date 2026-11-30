@@ -118,6 +118,8 @@ mod sync_event_tests;
 #[path = "tests/sync_lifecycle_tests.rs"]
 mod sync_lifecycle_tests;
 #[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
 #[path = "tests/typing_subscription_tests.rs"]
 mod typing_subscription_tests;
 pub mod unread;
@@ -134,8 +136,6 @@ use connection::notify_sync_event_for_generation;
 use connection::report_session_error;
 use connection::report_session_error_for_generation;
 use connection::reset_connection_status;
-#[cfg(test)]
-use connection::set_connection_status;
 use connection::set_connection_status_for_generation;
 mod ignored_overrides;
 use ignored_overrides::effective_is_user_ignored;
