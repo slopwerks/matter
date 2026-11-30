@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../pages/chat/chat_detail_page.dart';
 import '../../pages/settings/settings_page.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/navigation_provider.dart';
 import '../../src/rust/api/matrix.dart' as rust;
 import 'fcm_push_runtime.dart' show acceptsPushTarget;
 import 'push_runtime.dart';
@@ -97,9 +98,19 @@ class _PushNotificationListenerState
       }
       final room = rooms.where((room) => room.id == target.roomId).firstOrNull;
       if (room == null) throw StateError('房间暂不可用，请同步后再试');
-      // Wait until account state has rebuilt the home route before pushing.
+      // Wait until account state has rebuilt the home route before navigating.
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || ref.read(activeUserIdProvider) != target.userId) return;
+      navigator.popUntil((route) => route.isFirst);
+      final opener = ref.read(notificationRoomNavigationProvider).open;
+      if (opener != null && await opener(room, messageId: target.eventId)) {
+        return;
+      }
+      if (!mounted ||
+          ref.read(activeUserIdProvider) != target.userId ||
+          !await acceptsPushTarget(target)) {
+        return;
+      }
       unawaited(
         navigator.push(
           MaterialPageRoute<void>(
@@ -118,9 +129,8 @@ class _PushNotificationListenerState
     } catch (error) {
       final context = widget.navigatorKey.currentContext;
       if (mounted && context != null && context.mounted) {
-        ScaffoldMessenger.maybeOf(
-          context,
-        )?.showSnackBar(SnackBar(content: Text('打开推送消息失败：$error')));
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text('打开推送消息失败：$error')));
       }
     } finally {
       _opening = false;

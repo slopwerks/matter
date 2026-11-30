@@ -13,6 +13,7 @@ class SelectedChatNavigator extends StatefulWidget {
     required this.list,
     required this.detail,
     required this.onChatPopped,
+    this.navigatorKey,
     this.nativeBackgroundToken,
     this.active = true,
     this.canPop = true,
@@ -20,6 +21,7 @@ class SelectedChatNavigator extends StatefulWidget {
   });
 
   final String? roomId;
+  final GlobalKey<NavigatorState>? navigatorKey;
   final int? nativeBackgroundToken;
   final Widget list;
   final Widget detail;
@@ -33,8 +35,11 @@ class SelectedChatNavigator extends StatefulWidget {
 }
 
 class _SelectedChatNavigatorState extends State<SelectedChatNavigator> {
-  final _navigator = GlobalKey<NavigatorState>();
+  final _ownedNavigator = GlobalKey<NavigatorState>();
   final _observer = ChatRouteObserver();
+
+  GlobalKey<NavigatorState> get _navigator =>
+      widget.navigatorKey ?? _ownedNavigator;
 
   @override
   Widget build(

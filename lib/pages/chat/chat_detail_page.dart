@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 
@@ -658,11 +659,42 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
 
   void _suspendRoomView() {
     if (_currentRoomIdNotifier.value != widget.roomId) return;
-    _setRoomViewOwner(null);
+    _clearActiveRoomProviders();
     _viewSuspended = true;
     _cancelUnreadScan();
     _messageJumpGeneration++;
     _isJumpingToMessage = false;
+  }
+
+  void _clearActiveRoomProviders({bool clearCurrentRoom = false}) {
+    final currentRoomIdNotifier = _currentRoomIdNotifier;
+    final roomId = widget.roomId;
+    final roomViewOwnerState = _roomViewOwnerStateForDispose;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      // Declarative page updates inside LayoutBuilder (e.g. SelectedChatNavigator)
+      // trigger didPushNext during build/layout, when Riverpod forbids writes.
+      final expectedActivation = ++_activationCounter;
+      _activationId = expectedActivation;
+      Future.microtask(() {
+        if (!currentRoomIdNotifier.mounted ||
+            _activationId != expectedActivation ||
+            currentRoomIdNotifier.value != roomId) {
+          return;
+        }
+        if (clearCurrentRoom) {
+          currentRoomIdNotifier.value = null;
+        }
+        if (roomViewOwnerState case final state? when state.mounted) {
+          state.value = null;
+        }
+      });
+      return;
+    }
+    if (clearCurrentRoom && currentRoomIdNotifier.value == roomId) {
+      currentRoomIdNotifier.value = null;
+    }
+    _setRoomViewOwner(null);
   }
 
   void _setRoomViewOwner(String? accountUserId) {
@@ -692,8 +724,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     _entryMessagesRefreshPending = false;
     _viewSuspended = false;
     if (_currentRoomIdNotifier.value == widget.roomId) {
-      _currentRoomIdNotifier.value = null;
-      _setRoomViewOwner(null);
+      _clearActiveRoomProviders(clearCurrentRoom: true);
     }
     _setSubscriptionsDesired(false);
   }
