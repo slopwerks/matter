@@ -18,6 +18,8 @@ class ChatVisualSettings {
   final bool bubbleGradientEnabled;
   final bool shortImageBlurredBackdropEnabled;
   final bool stickyAvatarsEnabled;
+  final double stickerDisplayScale;
+  final double imageDisplayScale;
 
   const ChatVisualSettings({
     this.chatBlurEnabled = true,
@@ -32,6 +34,8 @@ class ChatVisualSettings {
     this.bubbleGradientEnabled = true,
     this.shortImageBlurredBackdropEnabled = true,
     this.stickyAvatarsEnabled = true,
+    this.stickerDisplayScale = 1.0,
+    this.imageDisplayScale = 1.0,
   });
 
   ChatVisualSettings copyWith({
@@ -47,6 +51,8 @@ class ChatVisualSettings {
     bool? bubbleGradientEnabled,
     bool? shortImageBlurredBackdropEnabled,
     bool? stickyAvatarsEnabled,
+    double? stickerDisplayScale,
+    double? imageDisplayScale,
   }) {
     return ChatVisualSettings(
       chatBlurEnabled: chatBlurEnabled ?? this.chatBlurEnabled,
@@ -73,11 +79,21 @@ class ChatVisualSettings {
           shortImageBlurredBackdropEnabled ??
           this.shortImageBlurredBackdropEnabled,
       stickyAvatarsEnabled: stickyAvatarsEnabled ?? this.stickyAvatarsEnabled,
+      stickerDisplayScale: stickerDisplayScale ?? this.stickerDisplayScale,
+      imageDisplayScale: imageDisplayScale ?? this.imageDisplayScale,
     );
   }
 }
 
 class ChatVisualSettingsNotifier extends Notifier<ChatVisualSettings> {
+  static const _stickerScaleKey = 'chat_visual_sticker_display_scale';
+  static const _imageScaleKey = 'chat_visual_image_display_scale';
+  bool _stickerScaleEdited = false;
+  bool _imageScaleEdited = false;
+
+  static double _clampMediaScale(double value) =>
+      value.isFinite ? value.clamp(0.5, 2.0) : 1.0;
+
   static const _keys = {
     'chatBlurEnabled': 'chat_visual_chat_blur',
     'progressiveBlurShaderEnabled': 'chat_visual_progressive_shader',
@@ -102,8 +118,15 @@ class ChatVisualSettingsNotifier extends Notifier<ChatVisualSettings> {
 
   Future<void> _restore() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!ref.mounted) return;
     final current = state;
     state = current.copyWith(
+      stickerDisplayScale: _stickerScaleEdited
+          ? current.stickerDisplayScale
+          : _clampMediaScale(prefs.getDouble(_stickerScaleKey) ?? 1.0),
+      imageDisplayScale: _imageScaleEdited
+          ? current.imageDisplayScale
+          : _clampMediaScale(prefs.getDouble(_imageScaleKey) ?? 1.0),
       chatBlurEnabled: prefs.getBool(_keys['chatBlurEnabled']!) ?? true,
       progressiveBlurShaderEnabled:
           prefs.getBool(_keys['progressiveBlurShaderEnabled']!) ?? true,
@@ -174,6 +197,26 @@ class ChatVisualSettingsNotifier extends Notifier<ChatVisualSettings> {
 
   Future<void> setStickyAvatarsEnabled(bool value) =>
       _set((settings) => settings.copyWith(stickyAvatarsEnabled: value));
+
+  Future<void> setStickerDisplayScale(double value) async {
+    _stickerScaleEdited = true;
+    final scale = _clampMediaScale(value);
+    state = state.copyWith(stickerDisplayScale: scale);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_stickerScaleKey, scale);
+  }
+
+  Future<void> setImageDisplayScale(double value) async {
+    _imageScaleEdited = true;
+    final scale = _clampMediaScale(value);
+    state = state.copyWith(imageDisplayScale: scale);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_imageScaleKey, scale);
+  }
+
+  Future<void> resetMediaDisplayScales() async {
+    await Future.wait([setStickerDisplayScale(1.0), setImageDisplayScale(1.0)]);
+  }
 
   Future<void> _set(
     ChatVisualSettings Function(ChatVisualSettings) update,
