@@ -3757,7 +3757,7 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_matter"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "flutter_rust_bridge",
