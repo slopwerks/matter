@@ -10,6 +10,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "window_state.h"
+#include "linux_ime_bridge.h"
 #include "system_font.h"
 
 struct _MyApplication {
@@ -101,6 +102,7 @@ static void my_application_activate(GApplication* application) {
       project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
+  linux_ime_bridge_attach(view);
   system_font_attach(view);
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000

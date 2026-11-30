@@ -80,6 +80,7 @@ Future<void> _paste(WidgetTester tester) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const pasteboard = MethodChannel('pasteboard');
+  const linuxIme = MethodChannel('moe.aks.matter/linux_ime');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   var fileReads = 0;
@@ -98,10 +99,12 @@ void main() {
       if (call.method == 'image') return _pixels;
       return null;
     });
+    messenger.setMockMethodCallHandler(linuxIme, (call) async => null);
   });
 
   tearDown(() {
     messenger.setMockMethodCallHandler(pasteboard, null);
+    messenger.setMockMethodCallHandler(linuxIme, null);
   });
 
   testWidgets('inline image paste does not block the next paste', (
