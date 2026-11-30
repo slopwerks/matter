@@ -37,3 +37,12 @@ class NotificationRoomNavigation {
 final notificationRoomNavigationProvider = Provider<NotificationRoomNavigation>(
   (ref) => NotificationRoomNavigation(),
 );
+
+/// Allows root-level desktop integrations to select the shell's Settings tab.
+class DesktopSettingsNavigation {
+  void Function()? open;
+}
+
+final desktopSettingsNavigationProvider = Provider<DesktopSettingsNavigation>(
+  (ref) => DesktopSettingsNavigation(),
+);

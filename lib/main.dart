@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app.dart';
 import 'features/app_update/app_update_service.dart';
 import 'features/app_update/update_dialog.dart';
+import 'features/desktop/linux_tray_listener.dart';
 import 'features/auth/session_expiry_listener.dart';
 import 'features/audio/audio_playback_provider.dart';
 import 'features/storage/storage_image_cache.dart';
@@ -20,6 +21,7 @@ import 'features/storage/storage_providers.dart';
 import 'features/push/push_runtime.dart';
 import 'features/push/desktop_notification_listener.dart';
 import 'features/push/push_notification_listener.dart';
+import 'pages/settings/settings_page.dart';
 import 'pages/login/login_page.dart';
 import 'pages/chat/prepared_media_source.dart';
 import 'pages/chat/chat_detail_page.dart';
@@ -485,7 +487,18 @@ class _AppRootState extends ConsumerState<_AppRoot>
         );
         final content = PredictiveHomeBack(
           enabled: showMainApp,
-          child: appContent,
+          child: LinuxTrayListener(
+            navigatorKey: _navigatorKey,
+            showMainApp: () => ref.read(isLoggedInProvider) || _restoring,
+            settingsBuilder: (_) => Scaffold(
+              appBar: AppBar(
+                leading: const BackButton(),
+                title: const Text('设置'),
+              ),
+              body: const SettingsPage(),
+            ),
+            child: appContent,
+          ),
         );
         if ((fontScales.uiScale - 1.0).abs() < 0.001) return content;
         final media = MediaQuery.of(context);
