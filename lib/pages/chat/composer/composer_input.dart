@@ -175,7 +175,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
         SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
         widget.onPanelModeChanged(InputPanelMode.none);
       },
-      showKeyboard: _showKeyboard,
+      showKeyboard: showKeyboard,
       onChanged: () => setState(() {}),
       onTyping: (typing) => typing ? _handleTyping() : _stopTyping(),
       sendText: _sender.sendText,
@@ -389,7 +389,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
     });
   }
 
-  void _showKeyboard() {
+  void showKeyboard() {
     if (_desktopPicker.isOpen) _desktopPicker.close();
     widget.onPanelModeChanged(InputPanelMode.keyboard);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -412,7 +412,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
     _keyboard.insertText(
       '${needsLeadingSpace ? ' ' : ''}$userId${needsTrailingSpace ? ' ' : ''}',
     );
-    _showKeyboard();
+    showKeyboard();
   }
 
   Future<void> _sendMessage() async {
@@ -515,7 +515,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
       if (!replyTextFirst && sent && mounted && _controller.text == text) {
         _controller.clear();
       }
-      if (mounted) _showKeyboard();
+      if (mounted) showKeyboard();
       return sent;
     } catch (error) {
       if (mounted) {
@@ -648,7 +648,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
             onMessageQueued: widget.onMessageQueued,
             onMessageSent: widget.onMessageSent,
             onHeightChanged: (_) {},
-            onClose: _showKeyboard,
+            onClose: showKeyboard,
           )
         : null;
 
@@ -749,7 +749,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
                     hasImages: hasImages,
                     onToggleEmoji:
                         !_isDesktop && widget.panelMode == InputPanelMode.emoji
-                        ? _showKeyboard
+                        ? showKeyboard
                         : _togglePicker,
                     onToggleAttachment: _toggleAttachmentPicker,
                     onShowTools: _tools.showToolsMenu,
@@ -873,7 +873,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
                                     },
                                     onClose: () {
                                       if (pendingImages.selected.isNotEmpty) {
-                                        _showKeyboard();
+                                        showKeyboard();
                                       } else {
                                         widget.onPanelModeChanged(
                                           InputPanelMode.none,

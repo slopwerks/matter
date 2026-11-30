@@ -348,7 +348,12 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   DateTime _sendFlightSuppressedUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   void _setInputPanelMode(InputPanelMode mode) {
+    if (mode == InputPanelMode.keyboard &&
+        MediaQuery.viewInsetsOf(context).bottom <= 0) {
+      _keyboardWasVisible = false;
+    }
     if (_inputPanelMode == mode) return;
+    _keyboardWasVisible = false;
     final pickerIsOpen =
         _inputPanelMode == InputPanelMode.emoji ||
         _inputPanelMode == InputPanelMode.attachment;
@@ -390,6 +395,12 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
       }
       _inputPanelMode = mode;
     });
+  }
+
+  void _requestReplyKeyboard() {
+    _keyboardWasVisible = false;
+    _setInputPanelMode(InputPanelMode.keyboard);
+    _messageInputKey.currentState?.showKeyboard();
   }
 
   @override
@@ -2998,7 +3009,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
           scrollController: _scrollController,
           scrollViewportKey: _scrollViewportKey,
           stickyBottomInset: stickyBottomInset,
-          onReplyRequested: () => _setInputPanelMode(InputPanelMode.keyboard),
+          onReplyRequested: _requestReplyKeyboard,
           onMentionRequested: _mentionUser,
           onMessageJumpRequested: (messageId) =>
               unawaited(_jumpToMessage(messageId)),
@@ -3167,14 +3178,20 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
       _panelBaselineHeight = keyboardHeight;
     }
     final keyboardVisible = keyboardHeight > 0;
-    if (keyboardVisible) {
+    if (_inputPanelMode != InputPanelMode.keyboard ||
+        _keepPickerDuringKeyboardOpen) {
+      _keyboardWasVisible = false;
+    } else if (keyboardVisible) {
       _keyboardWasVisible = true;
-    } else if (_keyboardWasVisible &&
-        _inputPanelMode == InputPanelMode.keyboard &&
-        !_keepPickerDuringKeyboardOpen) {
+    } else if (_keyboardWasVisible) {
       _keyboardWasVisible = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _inputPanelMode != InputPanelMode.keyboard) return;
+        if (!mounted ||
+            _inputPanelMode != InputPanelMode.keyboard ||
+            _keepPickerDuringKeyboardOpen ||
+            MediaQuery.viewInsetsOf(context).bottom > 0) {
+          return;
+        }
         setState(() => _inputPanelMode = InputPanelMode.none);
       });
     }
