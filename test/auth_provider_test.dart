@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:matter/providers/auth_provider.dart';
 import 'package:matter/features/markdown/markdown_source_store.dart';
+import 'package:matter/providers/authenticated_media_cache.dart';
 import 'package:matter/providers/session_credential_store.dart';
 import 'package:matter/src/rust/api/matrix.dart' as rust;
 import 'package:matter/src/rust/frb_generated.dart';
@@ -123,6 +124,8 @@ void main() {
             case 'getTemporaryDirectory':
             case 'getApplicationSupportDirectory':
               return supportDirectory.path;
+            case 'getApplicationCacheDirectory':
+              return '${supportDirectory.path}/cache';
           }
           return null;
         });
@@ -894,6 +897,8 @@ void main() {
       () async {
         const userId = '@alice:example.org';
         const homeserver = 'https://example.org';
+        const mediaUrl =
+            'https://example.org/_matrix/client/v1/media/download/s/sticker';
         // A first removal attempt dropped the account's metadata and wrote
         // the removal marker (with its homeservers) but was killed before
         // the media-cache cleanup; the startup retry now runs with the
@@ -913,16 +918,34 @@ void main() {
         final scope = base64Url
             .encode(utf8.encode('$userId|$homeserver'))
             .replaceAll('=', '');
+        final isLinux = Platform.isLinux;
         final cacheDir = Directory(
-          '/tmp/matter_auth_provider_test/matter-auth-media-$scope',
+          '${supportDirectory.path}/${isLinux ? 'cache/' : ''}'
+          'matter-auth-media-$scope',
         );
         if (cacheDir.existsSync()) cacheDir.deleteSync(recursive: true);
+        final legacyCacheDir = Directory(
+          '${supportDirectory.path}/matter-auth-media-$scope',
+        );
+        if (isLinux) {
+          await legacyCacheDir.create(recursive: true);
+          await File('${legacyCacheDir.path}/sticker.png').writeAsBytes([1]);
+        } else {
+          final manager = authenticatedMediaCacheManager(
+            url: mediaUrl,
+            userId: userId,
+            homeserver: homeserver,
+          )!;
+          await manager.putFile(mediaUrl, Uint8List.fromList([1]));
+        }
 
         await removeSession(userId);
 
         // The retry cleared the media cache: the per-homeserver store was
         // touched even though the metadata is no longer in multi_sessions.
         expect(cacheDir.existsSync(), isTrue);
+        expect(await cacheDir.list().isEmpty, isTrue);
+        if (isLinux) expect(await legacyCacheDir.exists(), isFalse);
         // The marker keeps the homeservers for any further retry.
         final prefs = await SharedPreferences.getInstance();
         final marker =
