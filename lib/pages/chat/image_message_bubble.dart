@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show ImageFilter;
 
@@ -254,6 +255,7 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
     required Uint8List? previewBytes,
     required Uint8List? serverBytes,
     required bool needsShortImageBackdrop,
+    required Size fittedSize,
     required int? cacheWidth,
     required int? cacheHeight,
   }) {
@@ -262,7 +264,7 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
             needsShortImageBackdrop ||
             (widget.displaySize == null &&
                 context.isMaterial &&
-                _fittedBubbleSize(context).height < _minimumImageBubbleHeight)
+                fittedSize.height < _minimumImageBubbleHeight)
         ? BoxFit.contain
         : BoxFit.cover;
     Widget image({
@@ -324,6 +326,13 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
         _resolveUrl(retry: true);
       }
     });
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          _buildContent(context, constraints.maxWidth),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, double availableWidth) {
     final account = ref.watch(activeUserIdProvider) ?? 'anonymous';
     if (widget.roomId != null && widget.message != null) {
       final viewed = ref.watch(
@@ -353,7 +362,8 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
     final serverBytes = _loader.decryptedBytes;
     final previewBytes = widget.previewBytes ?? _stickyPreviewBytes;
     final bytes = previewBytes ?? serverBytes;
-    final bubbleSize = _bubbleSize(context);
+    final bubbleSize = _bubbleSize(context, availableWidth);
+    final fittedSize = _fittedBubbleSize(context, availableWidth);
     final caption = widget.caption?.trim();
     final hasCaption =
         widget.showCaption &&
@@ -363,7 +373,11 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
     final mediaBorderRadius = hasCaption
         ? BorderRadius.zero
         : _bubbleBorderRadius;
-    final needsShortImageBackdrop = _needsShortImageBackdrop(context);
+    final needsShortImageBackdrop =
+        widget.displaySize == null &&
+        !widget.isSticker &&
+        ChatVisualSettingsScope.of(context).shortImageBlurredBackdropEnabled &&
+        fittedSize.height < _minimumImageBubbleHeight;
     // Keep original files intact in the disk cache, especially animated GIFs.
     final cacheWidth = widget.isSticker || originalUrl != null
         ? null
@@ -395,6 +409,7 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
         ),
         caption,
         hasCaption,
+        bubbleSize.width,
       );
     }
 
@@ -430,6 +445,7 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
         ),
         caption,
         hasCaption,
+        bubbleSize.width,
       );
     }
     if (url == null && bytes == null) {
@@ -444,6 +460,7 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
         Stack(children: [placeholder, widget.metadata]),
         caption,
         hasCaption,
+        bubbleSize.width,
       );
     }
 
@@ -465,6 +482,7 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
       previewBytes: previewBytes,
       serverBytes: serverBytes,
       needsShortImageBackdrop: needsShortImageBackdrop,
+      fittedSize: fittedSize,
       cacheWidth: cacheWidth,
       cacheHeight: cacheHeight,
     );
@@ -571,16 +589,21 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
           ),
         ),
       ),
-      child: _withCaption(bubble, caption, hasCaption),
+      child: _withCaption(bubble, caption, hasCaption, bubbleSize.width),
     );
   }
 
-  Widget _withCaption(Widget bubble, String? caption, bool hasCaption) {
+  Widget _withCaption(
+    Widget bubble,
+    String? caption,
+    bool hasCaption,
+    double width,
+  ) {
     if (!hasCaption || caption == null) return bubble;
     final colors = context.neu;
     return Container(
       key: const ValueKey('image-caption-bubble'),
-      width: _bubbleSize(context).width,
+      width: width,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: messageBubbleFill(context, isMe: widget.isMe),
@@ -630,29 +653,36 @@ class _ImageMessageBubbleState extends ConsumerState<ImageMessageBubble> {
         : 1;
   }
 
-  Size _bubbleSize(BuildContext context) {
+  Size _bubbleSize(
+    BuildContext context, [
+    double availableWidth = double.infinity,
+  ]) {
     if (widget.displaySize != null) return widget.displaySize!;
-    final fittedSize = _fittedBubbleSize(context);
+    final fittedSize = _fittedBubbleSize(context, availableWidth);
     if (widget.isSticker || fittedSize.height >= _minimumImageBubbleHeight) {
       return fittedSize;
     }
     return Size(fittedSize.width, _minimumImageBubbleHeight);
   }
 
-  bool _needsShortImageBackdrop(BuildContext context) =>
-      widget.displaySize == null &&
-      !widget.isSticker &&
-      ChatVisualSettingsScope.of(context).shortImageBlurredBackdropEnabled &&
-      _fittedBubbleSize(context).height < _minimumImageBubbleHeight;
-
-  Size _fittedBubbleSize(BuildContext context) {
+  Size _fittedBubbleSize(
+    BuildContext context, [
+    double availableWidth = double.infinity,
+  ]) {
     if (widget.displaySize != null) return widget.displaySize!;
-    final maxHeight = widget.isSticker ? 160.0 : 280.0;
-    final maxWidth = widget.isSticker
+    final settings = ChatVisualSettingsScope.of(context);
+    final scale = widget.isSticker
+        ? settings.stickerDisplayScale
+        : settings.imageDisplayScale;
+    final maxHeight = (widget.isSticker ? 160.0 : 280.0) * scale;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final baseWidth = widget.isSticker
         ? 160.0
-        : (MediaQuery.sizeOf(context).width * 0.65)
-              .clamp(0.0, 480.0)
-              .toDouble();
+        : (screenWidth * 0.65).clamp(0.0, 480.0).toDouble();
+    final maxWidth = math.min(
+      baseWidth * scale,
+      math.min(screenWidth, availableWidth),
+    );
     final aspectRatio = _imageAspectRatio;
     var width = maxWidth;
     var height = width / aspectRatio;

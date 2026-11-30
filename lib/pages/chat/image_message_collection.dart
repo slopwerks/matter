@@ -144,6 +144,8 @@ class _ImageMessageCollectionState extends State<ImageMessageCollection> {
                 : MediaQuery.sizeOf(context).width,
             constraints.maxWidth,
           );
+          final imageScale = ChatVisualSettingsScope.of(context)
+              .imageDisplayScale;
           final mosaic = widget.album;
           final activeIndex = _selectedIndex;
           final captionMessage = widget.album
@@ -156,7 +158,11 @@ class _ImageMessageCollectionState extends State<ImageMessageCollection> {
           late final double width;
           late final Widget images;
           if (mosaic) {
-            width = maxWidth;
+            final baseWidth = math.min(
+              TimelineBubbleFrame.maxWidth(context),
+              constraints.maxWidth,
+            );
+            width = math.min(baseWidth * imageScale, constraints.maxWidth);
             final layout = imageMosaicLayout(
               widget.messages.map(_ratio).toList(),
               width,
@@ -191,6 +197,7 @@ class _ImageMessageCollectionState extends State<ImageMessageCollection> {
               pictures.length,
               maxWidth,
               aspectRatio: _ratio(widget.messages.last),
+              displayScale: imageScale,
             );
             width = layout.size.width;
             final front = layout.layers.first.rect;

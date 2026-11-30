@@ -29,6 +29,7 @@ ImageStackLayout imageStackLayout(
   int count,
   double maxWidth, {
   double aspectRatio = 1.5,
+  double displayScale = 1.0,
 }) {
   const baseWidth = 270.0;
   const peekStep = 8.0;
@@ -38,7 +39,7 @@ ImageStackLayout imageStackLayout(
       .toDouble();
   final layerCount = math.min(count, 3);
   final rawHeight = baseHeight + peekStep * math.max(0, layerCount - 1);
-  final scale = math.min(1.0, maxWidth / baseWidth);
+  final scale = math.min(displayScale, maxWidth / baseWidth);
   final layers = <ImageStackLayer>[];
   for (var depth = 0; depth < layerCount; depth++) {
     final layerScale = math.pow(.94, depth).toDouble();

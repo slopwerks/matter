@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../features/fonts/system_font_catalog.dart';
 import '../../features/matrix_html/matrix_code_block.dart';
+import '../../providers/chat_visual_settings_provider.dart';
 import '../../providers/app_font_provider.dart';
 import '../../theme/neu_colors.dart';
 import '../../theme/tokens/app_typography.dart';
@@ -29,13 +30,16 @@ class FontSettingsPage extends ConsumerWidget {
     final monoFont = ref.watch(monospaceFontProvider);
     final fallbackFont = ref.watch(fallbackFontProvider);
     final scales = ref.watch(fontScaleSettingsProvider);
+    final visuals = ref.watch(chatVisualSettingsProvider);
 
     final isAllDefault =
         uiFont == null &&
         chatFont == null &&
         monoFont is BundledFontChoice &&
         fallbackFont == null &&
-        scales.isDefault;
+        scales.isDefault &&
+        visuals.stickerDisplayScale == 1.0 &&
+        visuals.imageDisplayScale == 1.0;
 
     return Scaffold(
       backgroundColor: context.neu.base,
@@ -132,6 +136,41 @@ class FontSettingsPage extends ConsumerWidget {
                 ),
               ],
             ),
+            const SizedBox(height: 16),
+            _FontSection(
+              title: '媒体显示大小',
+              icon: Icons.photo_size_select_large_rounded,
+              children: [
+                _FontScaleRow(
+                  title: '贴图显示大小',
+                  subtitle: '独立调节聊天贴图大小，100% 为默认大小',
+                  value: visuals.stickerDisplayScale,
+                  min: 0.5,
+                  max: 2.0,
+                  divisions: 15,
+                  onChanged: (v) => ref
+                      .read(chatVisualSettingsProvider.notifier)
+                      .setStickerDisplayScale(v),
+                  onReset: () => ref
+                      .read(chatVisualSettingsProvider.notifier)
+                      .setStickerDisplayScale(1.0),
+                ),
+                _FontScaleRow(
+                  title: '图片显示大小',
+                  subtitle: '独立调节聊天图片大小，100% 为默认大小',
+                  value: visuals.imageDisplayScale,
+                  min: 0.5,
+                  max: 2.0,
+                  divisions: 15,
+                  onChanged: (v) => ref
+                      .read(chatVisualSettingsProvider.notifier)
+                      .setImageDisplayScale(v),
+                  onReset: () => ref
+                      .read(chatVisualSettingsProvider.notifier)
+                      .setImageDisplayScale(1.0),
+                ),
+              ],
+            ),
             const SizedBox(height: 20),
             _ResetFontsButton(
               enabled: !isAllDefault,
@@ -142,6 +181,9 @@ class FontSettingsPage extends ConsumerWidget {
                   ref.read(monospaceFontProvider.notifier).reset(),
                   ref.read(fallbackFontProvider.notifier).reset(),
                   ref.read(fontScaleSettingsProvider.notifier).reset(),
+                  ref
+                      .read(chatVisualSettingsProvider.notifier)
+                      .resetMediaDisplayScales(),
                 ]);
                 if (context.mounted) {
                   neuToast(context, '已恢复默认字体设置');
