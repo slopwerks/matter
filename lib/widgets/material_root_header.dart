@@ -16,6 +16,7 @@ class MaterialRootHeader extends StatelessWidget
     super.key,
     required this.title,
     required this.compact,
+    this.leading,
     this.search,
     this.searchExpansion = 1,
     this.actions = const [],
@@ -23,6 +24,7 @@ class MaterialRootHeader extends StatelessWidget
 
   final String title;
   final bool compact;
+  final Widget? leading;
   final Widget? search;
   final double searchExpansion;
   final List<Widget> actions;
@@ -48,6 +50,7 @@ class MaterialRootHeader extends StatelessWidget
           );
     final header = AppBar(
       automaticallyImplyLeading: false,
+      leading: leading,
       toolbarHeight: _toolbarHeight,
       backgroundColor: style.fill,
       foregroundColor: style.foreground,

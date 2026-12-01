@@ -98,6 +98,14 @@ class _LinuxTrayListenerState extends ConsumerState<LinuxTrayListener> {
   }
 
   @override
+  void didUpdateWidget(covariant LinuxTrayListener oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_enabled && !widget.showMainApp()) {
+      _settingsNavigation.cancelPending();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     if (_enabled) {
       ref.listen(isLoggedInProvider, (_, loggedIn) {

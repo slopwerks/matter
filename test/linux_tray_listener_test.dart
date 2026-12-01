@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matter/features/desktop/linux_tray_listener.dart';
+import 'package:matter/providers/auth_provider.dart';
 import 'package:matter/providers/navigation_provider.dart';
 
 const _channel = MethodChannel('moe.aks.matter/tray');
@@ -196,6 +197,67 @@ void main() {
     await tester.pump();
     expect(opened, 1);
   });
+
+  for (final registerBeforeCancellation in [false, true]) {
+    testWidgets(
+      'restore failure cancels pending settings before later login registration=$registerBeforeCancellation',
+      (tester) async {
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final restoring = ValueNotifier(true);
+        addTearDown(restoring.dispose);
+        final key = GlobalKey<NavigatorState>();
+        final navigation = container.read(desktopSettingsNavigationProvider);
+        var opened = 0;
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: restoring,
+              builder: (_, restoring, _) => Consumer(
+                builder: (_, ref, _) {
+                  final loggedIn = ref.watch(isLoggedInProvider);
+                  return MaterialApp(
+                    navigatorKey: key,
+                    builder: (_, child) => LinuxTrayListener(
+                      navigatorKey: key,
+                      showMainApp: () => restoring || loggedIn,
+                      settingsBuilder: (_) => const Text('standalone settings'),
+                      child: child!,
+                    ),
+                    home: Text(restoring || loggedIn ? 'shell' : 'login'),
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await _openSettings(tester);
+        if (registerBeforeCancellation) {
+          // Registration queues delivery; the failed restore must cancel it
+          // before that microtask gets a chance to navigate.
+          navigation.open = () => opened++;
+          // _AppRoot cancels synchronously when restore fails, before a
+          // queued callback or the next frame can run.
+          navigation.cancelPending();
+        }
+        restoring.value = false;
+        await tester.pump();
+        expect(find.text('login'), findsOneWidget);
+        expect(calls, ['ready']); // Same root listener, not disposed.
+        navigation.open = null;
+        container.read(isLoggedInProvider.notifier).value = true;
+        await tester.pump();
+        navigation.open = () => opened++;
+        await tester.pump();
+        expect(opened, 0);
+        expect(find.text('shell'), findsOneWidget);
+        await _openSettings(tester);
+        expect(opened, 1); // A new explicit request still works.
+      },
+    );
+  }
 
   testWidgets('disposing listener cancels pending settings request', (
     tester,

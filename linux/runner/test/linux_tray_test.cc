@@ -2,6 +2,7 @@
 #include <initializer_list>
 #include <flutter_linux/flutter_linux.h>
 #include <glib/gstdio.h>
+#include "test_config.h"
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/gdkwayland.h>
 #endif
@@ -263,9 +264,11 @@ void quit_activate(GApplication *app, gpointer) {
 }
 
 void quit_hidden() {
-  g_signal_connect(application, "activate", G_CALLBACK(quit_activate), nullptr);
+  const auto activate_handler =
+      g_signal_connect(application, "activate", G_CALLBACK(quit_activate), nullptr);
   g_assert_cmpint(g_application_run(G_APPLICATION(application), 0, nullptr), ==,
                   0);
+  g_signal_handler_disconnect(application, activate_handler);
   GList *windows = gtk_application_get_windows(application);
   if (windows)
     gtk_widget_destroy(GTK_WIDGET(windows->data));
@@ -273,6 +276,7 @@ void quit_hidden() {
 } // namespace
 
 int main(int argc, char **argv) {
+  TestConfig config;
   g_test_init(&argc, &argv, nullptr);
   g_log_set_always_fatal(
       static_cast<GLogLevelFlags>(G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL));

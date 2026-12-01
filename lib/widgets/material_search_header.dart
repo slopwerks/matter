@@ -14,6 +14,7 @@ class MaterialSearchHeader extends StatelessWidget {
     required this.onSearch,
     this.onEnd,
     this.iconKey,
+    this.leading,
     this.actions = const [],
   });
 
@@ -23,6 +24,7 @@ class MaterialSearchHeader extends StatelessWidget {
   final VoidCallback onSearch;
   final VoidCallback? onEnd;
   final Key? iconKey;
+  final Widget? leading;
   final List<Widget> actions;
 
   static bool shouldCollapse(ScrollMetrics metrics, bool collapsed) =>
@@ -41,6 +43,7 @@ class MaterialSearchHeader extends StatelessWidget {
       onEnd: onEnd,
       builder: (_, expansion, field) => MaterialRootHeader(
         title: title,
+        leading: leading,
         compact: compact,
         searchExpansion: expansion,
         search: _InteractiveHalf(
@@ -98,12 +101,14 @@ class MaterialSearchDirectory extends StatefulWidget {
     required this.searchBuilder,
     required this.body,
     this.iconKey,
+    this.leading,
     this.actions = const [],
   });
   final String title, hint, query;
   final Widget Function(FocusNode) searchBuilder;
   final Widget body;
   final Key? iconKey;
+  final Widget? leading;
   final List<Widget> actions;
   @override
   State<MaterialSearchDirectory> createState() =>
@@ -136,6 +141,7 @@ class _MaterialSearchDirectoryState extends State<MaterialSearchDirectory> {
     children: [
       MaterialSearchHeader(
         title: widget.title,
+        leading: widget.leading,
         searchLabel: widget.hint,
         search: widget.searchBuilder(_focus),
         collapsed: _collapsed && widget.query.isEmpty,

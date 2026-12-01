@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -39,12 +40,16 @@ class LoginPage extends ConsumerStatefulWidget {
     this.initialUserId,
     this.resumeSession = false,
     this.addingAccount = false,
+    this.showBackButton = false,
   });
 
   final String? initialHomeserver;
   final String? initialUserId;
   final bool resumeSession;
   final bool addingAccount;
+
+  /// A login pushed from Settings can return without replacing root auth.
+  final bool showBackButton;
 
   @override
   ConsumerState<LoginPage> createState() => _LoginPageState();
@@ -609,12 +614,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       _clearError();
     });
     void backToWelcome() => setState(() => _choseLoginMethod = false);
-    return PopScope(
+    final canLeave = !_isLoading && !_hasCompletedRustLogin;
+    final interceptWelcomeBack = hasWelcome && !widget.showBackButton;
+    final page = PopScope(
       canPop:
-          (!hasWelcome || welcome) &&
-          (!widget.addingAccount || (!_isLoading && !_hasCompletedRustLogin)),
+          (!interceptWelcomeBack || welcome) &&
+          (!(widget.addingAccount || widget.showBackButton) || canLeave),
       onPopInvokedWithResult: (popped, _) {
-        if (!popped && hasWelcome && !_isLoading && !_hasCompletedRustLogin) {
+        if (!popped && interceptWelcomeBack && canLeave) {
           backToWelcome();
         }
       },
@@ -622,6 +629,15 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         extendBodyBehindAppBar: widget.addingAccount && !context.isMaterial,
         appBar: widget.addingAccount
             ? buildFloatingAppBar(title: const Text('添加账号'))
+            : widget.showBackButton
+            ? buildFloatingAppBar(
+                title: const Text('登录'),
+                leading: BackButton(
+                  onPressed: canLeave
+                      ? () => Navigator.of(context).maybePop()
+                      : null,
+                ),
+              )
             : hasWelcome && !welcome
             ? buildFloatingAppBar(
                 title: Text(['登录', '创建账号', 'Token 登录'][_tabIndex]),
@@ -663,6 +679,15 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               : _buildFormCard(),
         ),
       ),
+    );
+    if (!widget.showBackButton) return page;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (canLeave) Navigator.of(context).maybePop();
+        },
+      },
+      child: Focus(autofocus: true, child: page),
     );
   }
 

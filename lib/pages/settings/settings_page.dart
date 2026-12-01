@@ -574,7 +574,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           context,
           MaterialPageRoute<void>(
             builder: (_) => currentUser == null
-                ? const LoginPage()
+                ? const LoginPage(showBackButton: true)
                 : const ProfileEditPage(),
           ),
         );

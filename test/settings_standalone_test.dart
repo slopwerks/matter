@@ -67,6 +67,20 @@ void main() {
     );
   });
 
+  test('failed or empty startup restore cancels deferred tray settings', () {
+    final source = File('lib/main.dart').readAsStringSync();
+    for (final branch in [
+      'if (sessions.isEmpty) {',
+      'if (restoredActiveId == null) {',
+    ]) {
+      final body = source.substring(source.indexOf(branch));
+      expect(
+        body.split('\n')[1].trim(),
+        'ref.read(desktopSettingsNavigationProvider).cancelPending();',
+      );
+    }
+  });
+
   for (final material in [false, true]) {
     testWidgets(
       'tray login success clears login and standalone settings material=$material',
@@ -184,6 +198,17 @@ void main() {
           expect(find.byType(Scaffold), findsOneWidget);
           expect(find.byType(BackButton), findsOneWidget);
           if (material) {
+            final appBar = tester.widget<AppBar>(
+              find.descendant(
+                of: find.byType(SettingsPage),
+                matching: find.byType(AppBar),
+              ),
+            );
+            expect(appBar.leading, isA<BackButton>());
+            expect(
+              tester.getCenter(find.byType(BackButton)).dx,
+              lessThan(tester.getCenter(find.text('设置')).dx),
+            );
             expect(find.byType(SearchBar), findsOneWidget);
             await tester.enterText(find.byType(SearchBar), '主题');
             await tester.pumpAndSettle();
@@ -205,16 +230,35 @@ void main() {
           await openSettings(tester);
           expect(find.text('设置'), findsOneWidget);
           expect(find.byType(BackButton), findsNothing);
+          if (material) {
+            expect(find.byIcon(Icons.edit_outlined), findsNothing);
+            expect(find.byIcon(Icons.login_rounded), findsOneWidget);
+          }
           await tester.tap(find.text('未登录'));
           await tester.pumpAndSettle();
           expect(find.byType(LoginPage), findsOneWidget);
           expect(find.byType(ProfileEditPage), findsNothing);
           expect(api.profileCalls, 0);
           expect(api.encryptionCalls, isEmpty);
-          Navigator.of(tester.element(find.byType(LoginPage))).pop();
+          expect(find.byType(BackButton), findsOneWidget);
+          await tester.tap(find.byType(BackButton));
           await tester.pumpAndSettle();
           expect(find.byType(SettingsPage), findsOneWidget);
           expect(find.text('未登录'), findsOneWidget);
+          await tester.tap(find.text('未登录'));
+          await tester.pumpAndSettle();
+          if (material) {
+            await tester.tap(find.text('登录已有账号'));
+            await tester.pumpAndSettle();
+            expect(find.byType(TextField), findsWidgets);
+            await tester.tap(find.byType(BackButton));
+          } else {
+            await tester.tap(find.byType(TextField).last);
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          }
+          await tester.pumpAndSettle();
+          expect(find.byType(LoginPage), findsNothing);
+          expect(find.byType(SettingsPage), findsOneWidget);
           expect(tester.takeException(), isNull);
         });
 

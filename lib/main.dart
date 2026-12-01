@@ -31,6 +31,7 @@ import 'providers/chat_provider.dart';
 import 'providers/chat_visual_settings_provider.dart';
 import 'providers/material_color_provider.dart';
 import 'providers/mutable_state.dart';
+import 'providers/navigation_provider.dart';
 import 'providers/theme_provider.dart';
 import 'src/rust/api/matrix.dart' as rust;
 import 'src/rust/frb_generated.dart';
@@ -283,6 +284,7 @@ class _AppRootState extends ConsumerState<_AppRoot>
       final activeId = await loadActiveUserId();
 
       if (sessions.isEmpty) {
+        ref.read(desktopSettingsNavigationProvider).cancelPending();
         ref.read(sessionReadyProvider.notifier).value = true;
         if (mounted) {
           setState(() => _restoring = false);
@@ -354,6 +356,7 @@ class _AppRootState extends ConsumerState<_AppRoot>
     }
 
     if (restoredActiveId == null) {
+      ref.read(desktopSettingsNavigationProvider).cancelPending();
       clearActiveSessionState(ref, markSessionReady: true);
       if (mounted) {
         setState(() => _restoring = false);
