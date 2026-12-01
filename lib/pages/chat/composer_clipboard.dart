@@ -93,6 +93,31 @@ Future<List<XFile>> readClipboardAttachments() async {
   return image == null ? const [] : [image];
 }
 
+/// Converts image content the on-screen keyboard inserted into an attachment.
+///
+/// The engine forwards the full bytes plus a content URI; non-image content is
+/// rejected so the composer never stages something it cannot send.
+List<XFile> insertedContentFiles(KeyboardInsertedContent content) {
+  final nativeMime = content.mimeType.trim();
+  final mime = resolveAttachmentMime(
+    content.uri,
+    nativeMime.isEmpty ? null : nativeMime,
+  );
+  final bytes = content.data;
+  if (classifyAttachmentMime(mime) != AttachmentMediaKind.image ||
+      mime == null ||
+      bytes == null ||
+      bytes.isEmpty) {
+    return const [];
+  }
+  if (bytes.length > attachmentMaxBufferedBytes) {
+    throw StateError('图片超过 64MB 限制');
+  }
+  final name =
+      'ime_${DateTime.now().millisecondsSinceEpoch}.${attachmentImageExtension(mime)}';
+  return [XFile.fromData(bytes, name: name, path: name, mimeType: mime)];
+}
+
 Future<XFile?> _readClipboardImage() async {
   final Uint8List? bytes;
   try {

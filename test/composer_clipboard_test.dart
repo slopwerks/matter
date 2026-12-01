@@ -113,6 +113,59 @@ void main() {
     );
   });
 
+  test('keyboard image content becomes a staged image attachment', () {
+    final files = insertedContentFiles(
+      KeyboardInsertedContent(
+        mimeType: 'image/png',
+        uri: 'content://com.keyboard/image/1',
+        data: Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+      ),
+    );
+    expect(files, hasLength(1));
+    expect(files.single.mimeType, 'image/png');
+    expect(files.single.name, endsWith('.png'));
+  });
+
+  test('keyboard text and dataless content stage nothing', () {
+    expect(
+      insertedContentFiles(
+        KeyboardInsertedContent(
+          mimeType: 'text/plain',
+          uri: 'content://com.keyboard/text/1',
+          data: Uint8List.fromList([104, 105]),
+        ),
+      ),
+      isEmpty,
+    );
+    expect(
+      insertedContentFiles(
+        KeyboardInsertedContent(
+          mimeType: 'image/png',
+          uri: 'content://com.keyboard/image/2',
+        ),
+      ),
+      isEmpty,
+    );
+  });
+
+  test('android data-URI paste infers MIME and extension', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    messenger.setMockMethodCallHandler(
+      native,
+      (_) async => [
+        {
+          'name': 'clipboard_image',
+          'mime': null,
+          'bytes': Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+        },
+      ],
+    );
+    final files = await readClipboardAttachments();
+    expect(files.single.mimeType, 'image/png');
+    expect(files.single.name, endsWith('.png'));
+    expect(files.single.name, contains('clipboard_image'));
+  });
+
   test('same-named native files keep distinct identities', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     messenger.setMockMethodCallHandler(

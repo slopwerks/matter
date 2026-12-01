@@ -79,6 +79,10 @@ class AttachmentPicker extends StatefulWidget {
   final ValueChanged<List<AttachmentMediaItem>>? onImagesDeselected;
   final AttachmentMediaDraft? composerDraft;
 
+  /// Reads the system clipboard, returning the files it holds. Hosts that pass
+  /// this also get the "粘贴" dock action; other callers keep the previous dock.
+  final Future<List<XFile>> Function()? onPaste;
+
   const AttachmentPicker({
     super.key,
     required this.height,
@@ -102,6 +106,7 @@ class AttachmentPicker extends StatefulWidget {
     this.onImagesSelected,
     this.onImagesDeselected,
     this.composerDraft,
+    this.onPaste,
   });
 
   @override
@@ -115,6 +120,7 @@ class AttachmentPickerState extends State<AttachmentPicker> {
   final Set<AttachmentTab> _visitedTabs = {AttachmentTab.media};
   late final AttachmentSendController _sender;
   bool _isPickingFiles = false;
+  bool _pasting = false;
   late final _mediaDraft = widget.draft ?? AttachmentMediaDraft();
   bool _previewOpen = false;
   List<AttachmentMediaItem> _stagedImages = [];
@@ -292,6 +298,55 @@ class AttachmentPickerState extends State<AttachmentPicker> {
     }
   }
 
+  /// Stages clipboard images into the same draft the gallery uses, keeping the
+  /// panel open so more images can be added before sending.
+  Future<void> _pasteFromClipboard() async {
+    final onPaste = widget.onPaste;
+    if (onPaste == null || _pasting || _sender.isSending || _isPickingFiles) {
+      return;
+    }
+    setState(() => _pasting = true);
+    try {
+      final files = await onPaste();
+      if (!mounted) return;
+      if (files.isEmpty) {
+        _showPanelMessage('剪贴板中没有可粘贴的图片或文件');
+        return;
+      }
+      var skipped = 0;
+      final items = <AttachmentMediaItem>[];
+      for (final file in files) {
+        final item = _mediaDraft.forFile(file);
+        if (!item.isImage) {
+          skipped++;
+          continue;
+        }
+        items.add(item);
+      }
+      if (items.isEmpty) {
+        _showPanelMessage('暂不支持粘贴该类型的文件');
+        return;
+      }
+      for (final item in items) {
+        if (!_mediaDraft.selected.contains(item)) _mediaDraft.toggle(item);
+      }
+      if (skipped > 0) _showPanelMessage('已忽略 $skipped 个非图片文件');
+    } catch (error) {
+      if (mounted) _showPanelMessage('粘贴失败: $error');
+    } finally {
+      if (mounted) {
+        setState(() => _pasting = false);
+      } else {
+        _pasting = false;
+      }
+    }
+  }
+
+  void _showPanelMessage(String message) => ScaffoldMessenger.of(context)
+      .showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+      );
+
   Future<void> _pickFiles() async {
     if (_sender.isSending || _isPickingFiles) return;
     setState(() => _isPickingFiles = true);
@@ -468,6 +523,7 @@ class AttachmentPickerState extends State<AttachmentPicker> {
                             AttachmentTab.location,
                             scrollController,
                           ),
+                          const SizedBox.shrink(),
                         ],
                       ),
                     ),
@@ -501,7 +557,13 @@ class AttachmentPickerState extends State<AttachmentPicker> {
                           : AttachmentTabBar(
                               tab: _tab,
                               isFileBusy: _isPickingFiles,
-                              onTabChanged: _sender.isSending || _isPickingFiles
+                              onPaste: widget.onPaste == null
+                                  ? null
+                                  : () => unawaited(_pasteFromClipboard()),
+                              onTabChanged:
+                                  _sender.isSending ||
+                                      _isPickingFiles ||
+                                      _pasting
                                   ? null
                                   : _selectTab,
                             ),
@@ -545,11 +607,17 @@ class AttachmentPickerState extends State<AttachmentPicker> {
         scrollController: scrollController,
         onSendLocation: _sender.sendLocation,
       ),
-      AttachmentTab.file => const SizedBox.shrink(),
+      AttachmentTab.file || AttachmentTab.clipboard => const SizedBox.shrink(),
     };
   }
 
   void _selectTab(AttachmentTab tab) {
+    if (tab == AttachmentTab.clipboard) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      unawaited(_pasteFromClipboard());
+      return;
+    }
     if (tab == AttachmentTab.file) {
       FocusManager.instance.primaryFocus?.unfocus();
       SystemChannels.textInput.invokeMethod<void>('TextInput.hide');

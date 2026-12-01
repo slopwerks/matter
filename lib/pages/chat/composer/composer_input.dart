@@ -357,6 +357,46 @@ class MessageInputState extends ConsumerState<MessageInput> {
     }
   }
 
+  /// Stages images the on-screen keyboard inserts (stickers, GIF panels and
+  /// clipboard history). Flutter advertises the supported MIME types for us.
+  Future<void> _stageImeContent(KeyboardInsertedContent content) async {
+    try {
+      final files = insertedContentFiles(content);
+      if (!mounted ||
+          (ref.read(activeUserIdProvider) ?? '') != _draftKey.userId) {
+        return;
+      }
+      if (files.isEmpty) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('暂不支持插入该类型的文件')));
+        return;
+      }
+      await previewExternalFiles(files, waitForInlineRelease: false);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('插入失败: $error')));
+      }
+    }
+  }
+
+  /// Supplies the attachment dock's "粘贴" action. Errors propagate so the
+  /// panel can report them next to the action the user tapped.
+  Future<List<XFile>> _clipboardFilesForPanel() async {
+    if (_readingClipboard || _draftController.isSourceLoading) return const [];
+    _readingClipboard = true;
+    try {
+      final files = await readClipboardAttachments();
+      if (!mounted ||
+          (ref.read(activeUserIdProvider) ?? '') != _draftKey.userId) {
+        return const [];
+      }
+      return files;
+    } finally {
+      _readingClipboard = false;
+    }
+  }
+
   Future<void> previewExternalFiles(
     List<XFile> files, {
     bool waitForInlineRelease = true,
@@ -773,6 +813,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
                           _pasteClipboard(SelectionChangedCause.toolbar),
                         );
                       },
+                      onContentInserted: _stageImeContent,
                       onTap: () =>
                           widget.onPanelModeChanged(InputPanelMode.keyboard),
                     ),
@@ -834,6 +875,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
                                     ),
                                     composerController: _controller,
                                     composerDraft: pendingImages,
+                                    onPaste: _clipboardFilesForPanel,
                                     onImagesSelected: (items) {
                                       if (ref.read(activeUserIdProvider) !=
                                               _draftKey.userId ||

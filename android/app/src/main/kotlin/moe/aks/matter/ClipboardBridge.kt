@@ -3,10 +3,13 @@ package moe.aks.matter
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
 
 class ClipboardBridge(activity: Activity, messenger: BinaryMessenger) {
@@ -19,43 +22,46 @@ class ClipboardBridge(activity: Activity, messenger: BinaryMessenger) {
             try {
                 val manager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = manager.primaryClip
-                val uris = (0 until (clip?.itemCount ?: 0)).mapNotNull { clip?.getItemAt(it)?.uri }
-                    .filter { it.scheme == "content" || it.scheme == "file" }.distinct()
+                val sources = (0 until (clip?.itemCount ?: 0))
+                    .mapNotNull { clip?.getItemAt(it) }
+                    .flatMap {
+                        ClipboardSources.candidates(
+                            it.uri?.toString(),
+                            it.text?.toString(),
+                            it.htmlText,
+                        )
+                    }
+                    .distinct()
+                if (sources.isEmpty()) {
+                    result.success(emptyList<Map<String, Any?>>())
+                    return@setMethodCallHandler
+                }
                 executor.execute {
                     try {
                         val resolver = activity.contentResolver
                         var total = 0
-                        val files = uris.map { uri ->
-                            var name: String? = uri.lastPathSegment
-                            if (uri.scheme == "content") resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                                if (cursor.moveToFirst()) {
-                                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                                    if (nameIndex >= 0) name = cursor.getString(nameIndex)
-                                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
-                                        require(cursor.getLong(sizeIndex) <= maxBytes - total) { "剪贴板附件超过 64MB 限制" }
-                                    }
-                                }
+                        val failures = mutableListOf<String>()
+                        val files = mutableListOf<Map<String, Any?>>()
+                        for (source in sources) {
+                            try {
+                                val remaining = maxBytes - total
+                                require(remaining > 0) { "剪贴板附件超过 64MB 限制" }
+                                val file = readSource(resolver, source, remaining)
+                                total += file.bytes.size
+                                require(total <= maxBytes) { "剪贴板附件超过 64MB 限制" }
+                                files.add(
+                                    mapOf(
+                                        "name" to file.name,
+                                        "mime" to file.mime,
+                                        "bytes" to file.bytes,
+                                    ),
+                                )
+                            } catch (error: Exception) {
+                                // A single unreadable item must not discard the rest.
+                                failures.add(error.message ?: "无法读取剪贴板文件")
                             }
-                            val bytes = resolver.openInputStream(uri)?.use { input ->
-                                val output = ByteArrayOutputStream()
-                                val buffer = ByteArray(8192)
-                                while (true) {
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    total += count
-                                    require(total <= maxBytes) { "剪贴板附件超过 64MB 限制" }
-                                    output.write(buffer, 0, count)
-                                }
-                                output.toByteArray()
-                            } ?: error("无法读取剪贴板文件")
-                            mapOf(
-                                "name" to (name?.substringAfterLast('/')?.substringAfterLast('\\')
-                                    ?.takeIf { it.isNotBlank() } ?: "clipboard_attachment"),
-                                "mime" to resolver.getType(uri),
-                                "bytes" to bytes,
-                            )
                         }
+                        require(files.isNotEmpty()) { failures.first() }
                         activity.runOnUiThread { result.success(files) }
                     } catch (error: Exception) {
                         activity.runOnUiThread { result.error("clipboard_read_failed", error.message, null) }
@@ -67,8 +73,82 @@ class ClipboardBridge(activity: Activity, messenger: BinaryMessenger) {
         }
     }
 
+    private class ClipboardFile(val name: String, val mime: String?, val bytes: ByteArray)
+
+    private fun readSource(
+        resolver: android.content.ContentResolver,
+        source: String,
+        remaining: Int,
+    ): ClipboardFile {
+        ClipboardSources.dataUri(source)?.let { data ->
+            val payload = data.base64.replace(whitespace, "")
+            require(payload.length / 4 * 3 <= remaining) { "剪贴板附件超过 64MB 限制" }
+            val bytes = Base64.decode(payload, Base64.DEFAULT)
+            require(bytes.isNotEmpty()) { "无法读取剪贴板图片" }
+            return ClipboardFile("clipboard_image", data.mime, bytes)
+        }
+        if (source.startsWith("content://", ignoreCase = true)) {
+            val uri = Uri.parse(source)
+            var name: String? = uri.lastPathSegment
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
+                        name = cursor.getString(nameIndex)
+                    }
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                        require(cursor.getLong(sizeIndex) <= remaining) { "剪贴板附件超过 64MB 限制" }
+                    }
+                }
+            }
+            val file = readStreamBytes(resolver.openInputStream(uri), remaining)
+            return ClipboardFile(
+                name?.substringAfterLast('/')?.substringAfterLast('\\')
+                    ?.takeIf { it.isNotBlank() } ?: "clipboard_attachment",
+                resolver.getType(uri),
+                file,
+            )
+        }
+        val uri = if (source.startsWith("file://", ignoreCase = true)) {
+            Uri.parse(source)
+        } else {
+            Uri.fromFile(File(source))
+        }
+        val path = uri.path ?: error("无法读取剪贴板文件")
+        val file = File(path)
+        require(file.length() <= remaining) { "剪贴板附件超过 64MB 限制" }
+        val bytes = readStreamBytes(file.inputStream(), remaining)
+        return ClipboardFile(file.name.takeIf { it.isNotBlank() } ?: "clipboard_attachment", null, bytes)
+    }
+
+    private fun readStreamBytes(
+        input: java.io.InputStream?,
+        remaining: Int,
+    ): ByteArray {
+        requireNotNull(input) { "无法读取剪贴板文件" }
+        return input.use {
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = it.read(buffer)
+                if (count < 0) break
+                require(output.size() + count <= remaining) { "剪贴板附件超过 64MB 限制" }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+    }
+
     companion object {
         private const val maxBytes = 64 * 1024 * 1024
+        private val whitespace = Regex("\\s+")
         private val executor = Executors.newSingleThreadExecutor()
     }
 }
