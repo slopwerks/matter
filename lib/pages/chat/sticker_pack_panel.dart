@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -45,7 +46,9 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   final List<GlobalKey> _headerKeys = [];
   final Map<String, GlobalKey> _stickerKeys = {};
   final Map<String, StickerItem> _visibleStickers = {};
-  int _activePackIndex = 0;
+  // Scroll updates must not rebuild the panel: only the pack strip and the
+  // section headers listen to the active pack.
+  final ValueNotifier<int> _activePackIndex = ValueNotifier<int>(0);
   int _gridColumns = 5;
   bool _isJumpingToPack = false;
 
@@ -159,8 +162,8 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   }
 
   void _setActivePack(int index, {bool revealThumbnail = true}) {
-    if (index == _activePackIndex) return;
-    setState(() => _activePackIndex = index);
+    if (index == _activePackIndex.value) return;
+    _activePackIndex.value = index;
     if (revealThumbnail) {
       unawaited(_revealPackThumbnail(index));
     }
@@ -220,7 +223,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       }
     }
 
-    if (bestIndex != _activePackIndex && mounted) {
+    if (bestIndex != _activePackIndex.value && mounted) {
       _setActivePack(bestIndex);
     }
   }
@@ -296,6 +299,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   @override
   void dispose() {
     _hideHoldPreview();
+    _activePackIndex.dispose();
     _packStripController.dispose();
     super.dispose();
   }
@@ -307,7 +311,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
     if (widget.query != oldWidget.query) {
       _jumpGeneration++;
       _isJumpingToPack = false;
-      _activePackIndex = 0;
+      _activePackIndex.value = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (widget.scrollController.hasClients) {
@@ -355,10 +359,17 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
                 .toList(),
             widget.query,
           );
-          _activePackIndex = _activePackIndex.clamp(
-            0,
-            packs.isEmpty ? 0 : packs.length - 1,
-          );
+          final maxPackIndex = packs.isEmpty ? 0 : packs.length - 1;
+          if (_activePackIndex.value > maxPackIndex) {
+            // Notifier listeners rebuild below this build scope, so the clamp
+            // has to wait for the frame to finish.
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              if (_activePackIndex.value > maxPackIndex) {
+                _activePackIndex.value = maxPackIndex;
+              }
+            });
+          }
           _packs = packs;
           _syncPackKeys(packs.length);
           _syncVisibleStickers(packs);
@@ -469,7 +480,8 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
                   label: pack.title,
                   sticker: pack.stickers.isEmpty ? null : pack.stickers.first,
                   fallback: pack.accent,
-                  selected: index == _activePackIndex,
+                  activeIndex: _activePackIndex,
+                  index: index,
                   onTap: () => _jumpToPack(index),
                 );
               },
@@ -503,33 +515,41 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
                               padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
                               child: Row(
                                 children: [
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: BoxDecoration(
-                                      color: i == _activePackIndex
-                                          ? colors.accent
-                                          : colors.textTertiary.withValues(
-                                              alpha: 0.65,
-                                            ),
-                                      shape: BoxShape.circle,
+                                  _ActivePackItem(
+                                    activeIndex: _activePackIndex,
+                                    index: i,
+                                    builder: (context, active, _) => Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        color: active
+                                            ? colors.accent
+                                            : colors.textTertiary.withValues(
+                                                alpha: 0.65,
+                                              ),
+                                        shape: BoxShape.circle,
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
-                                    child: Text(
-                                      packs[i].title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                            color: i == _activePackIndex
-                                                ? colors.text
-                                                : colors.textSecondary,
-                                          ),
+                                    child: _ActivePackItem(
+                                      activeIndex: _activePackIndex,
+                                      index: i,
+                                      builder: (context, active, _) => Text(
+                                        packs[i].title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                              color: active
+                                                  ? colors.text
+                                                  : colors.textSecondary,
+                                            ),
+                                      ),
                                     ),
                                   ),
                                   if (account != null &&
@@ -627,12 +647,77 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   }
 }
 
+/// Rebuilds only when [index] starts or stops being the active pack, so a pack
+/// boundary crossed while scrolling does not touch every header or thumbnail.
+typedef _ActivePackItemBuilder = Widget Function(
+  BuildContext context,
+  bool active,
+  Widget? child,
+);
+
+class _ActivePackItem extends StatefulWidget {
+  final ValueListenable<int> activeIndex;
+  final int index;
+  final _ActivePackItemBuilder builder;
+  final Widget? child;
+
+  const _ActivePackItem({
+    required this.activeIndex,
+    required this.index,
+    required this.builder,
+    this.child,
+  });
+
+  @override
+  State<_ActivePackItem> createState() => _ActivePackItemState();
+}
+
+class _ActivePackItemState extends State<_ActivePackItem> {
+  late int _activeValue = widget.activeIndex.value;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.activeIndex.addListener(_activeChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ActivePackItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeIndex != widget.activeIndex) {
+      oldWidget.activeIndex.removeListener(_activeChanged);
+      widget.activeIndex.addListener(_activeChanged);
+    }
+    _activeValue = widget.activeIndex.value;
+  }
+
+  void _activeChanged() {
+    final next = widget.activeIndex.value;
+    if (next == _activeValue) return;
+    final wasActive = _activeValue == widget.index;
+    final isActive = next == widget.index;
+    _activeValue = next;
+    if (wasActive || isActive) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.activeIndex.removeListener(_activeChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _activeValue == widget.index, widget.child);
+}
+
 class _PackThumb extends StatelessWidget {
   final String label;
   final bool desktop;
   final StickerItem? sticker;
   final String fallback;
-  final bool selected;
+  final ValueListenable<int> activeIndex;
+  final int index;
   final VoidCallback onTap;
 
   const _PackThumb({
@@ -640,67 +725,74 @@ class _PackThumb extends StatelessWidget {
     required this.label,
     required this.sticker,
     required this.fallback,
-    required this.selected,
+    required this.activeIndex,
+    required this.index,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final colors = context.neu;
+    final preview = sticker == null
+        ? Center(child: Text(fallback))
+        : RemoteStickerPreview(
+            sticker: sticker!,
+            fallback: fallback,
+            cacheDimension: 96,
+          );
     if (desktop) {
-      return Semantics(
-        selected: selected,
-        button: true,
-        child: IconButton(
-          tooltip: label,
-          onPressed: onTap,
-          isSelected: selected,
-          style: desktopPickerGroupButtonStyle(context, selected: selected),
-          icon: Padding(
-            padding: const EdgeInsets.all(6),
-            child: sticker == null
-                ? Center(child: Text(fallback))
-                : RemoteStickerPreview(
-                    sticker: sticker!,
-                    fallback: fallback,
-                    cacheDimension: 96,
-                  ),
-          ),
-        ),
+      return _ActivePackItem(
+        activeIndex: activeIndex,
+        index: index,
+        builder: (context, active, child) {
+          return Semantics(
+            selected: active,
+            button: true,
+            child: IconButton(
+              tooltip: label,
+              onPressed: onTap,
+              isSelected: active,
+              style: desktopPickerGroupButtonStyle(context, selected: active),
+              icon: child ?? const SizedBox.shrink(),
+            ),
+          );
+        },
+        child: Padding(padding: const EdgeInsets.all(6), child: preview),
       );
     }
     return Tooltip(
       message: label,
-      child: Semantics(
-        selected: selected,
-        button: true,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(NeuRadius.button),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            width: 40,
-            height: 40,
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: selected ? colors.accentSoft : colors.card,
-              borderRadius: BorderRadius.circular(NeuRadius.button),
-              border: Border.all(
-                color: selected
-                    ? colors.accent.withValues(alpha: 0.5)
-                    : colors.hairline,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(NeuRadius.button),
+        onTap: onTap,
+        child: _ActivePackItem(
+          activeIndex: activeIndex,
+          index: index,
+          builder: (context, active, child) {
+            return Semantics(
+              selected: active,
+              button: true,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                width: 40,
+                height: 40,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: active ? colors.accentSoft : colors.card,
+                  borderRadius: BorderRadius.circular(NeuRadius.button),
+                  border: Border.all(
+                    color: active
+                        ? colors.accent.withValues(alpha: 0.5)
+                        : colors.hairline,
+                  ),
+                ),
+                child: child,
               ),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(NeuRadius.tag),
-              child: sticker == null
-                  ? Center(child: Text(fallback))
-                  : RemoteStickerPreview(
-                      sticker: sticker!,
-                      fallback: fallback,
-                      cacheDimension: 96,
-                    ),
-            ),
+            );
+          },
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(NeuRadius.tag),
+            child: preview,
           ),
         ),
       ),
