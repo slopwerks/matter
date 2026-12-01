@@ -287,33 +287,23 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   }
 
   void _updateActivePackByViewport() {
-    if (_isJumpingToPack) return;
-    final viewportBox =
-        _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    if (viewportBox == null || !viewportBox.hasSize) return;
-
+    if (_isJumpingToPack || !mounted) return;
+    if (!widget.scrollController.hasClients) return;
+    // Headers are lazy, so a viewport deep inside a tall pack may have no
+    // header widget built at all. The measured row offsets are exact, so use
+    // them instead of the built headers; otherwise the indicator falls back to
+    // pack 0.
+    final offsets = _packOffsets;
+    if (offsets.isEmpty || offsets.length != _packs.length) return;
     const activationLine = 20.0;
-    int bestIndex = 0;
-    double bestTop = double.negativeInfinity;
-    double nextPositiveTop = double.infinity;
-
-    for (var i = 0; i < _headerKeys.length; i++) {
-      final context = _headerKeys[i].currentContext;
-      final box = context?.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) continue;
-
-      final top = box.localToGlobal(Offset.zero, ancestor: viewportBox).dy;
-      if (top <= activationLine && top >= bestTop) {
-        bestTop = top;
-        bestIndex = i;
-      } else if (bestTop == double.negativeInfinity && top < nextPositiveTop) {
-        nextPositiveTop = top;
-        bestIndex = i;
-      }
+    final line = widget.scrollController.offset + activationLine;
+    var index = 0;
+    for (var i = 0; i < offsets.length; i++) {
+      if (offsets[i] > line) break;
+      index = i;
     }
-
-    if (bestIndex != _activePackIndex.value && mounted) {
-      _setActivePack(bestIndex);
+    if (index != _activePackIndex.value) {
+      _setActivePack(index);
     }
   }
 
@@ -580,6 +570,9 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
               );
               final headerExtent = _packHeaderExtent(context);
               _measureRows(packs, columns, cellSize, headerExtent);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _updateActivePackByViewport();
+              });
               final rows = _rows;
               return KeyedSubtree(
                 key: _scrollViewportKey,
