@@ -12,6 +12,7 @@ add_executable(${BINARY_NAME}
   "window_state.cc"
   "linux_ime_bridge.cc"
   "system_font.cc"
+  "linux_tray.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -28,5 +29,21 @@ target_link_libraries(${BINARY_NAME} PRIVATE
   flutter
 )
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
+
+# Keep builds usable on systems without an indicator development package.
+pkg_check_modules(AYATANA QUIET IMPORTED_TARGET ayatana-appindicator3-0.1)
+if(AYATANA_FOUND)
+  target_compile_definitions(
+    ${BINARY_NAME} PRIVATE MATTER_HAS_APPINDICATOR MATTER_USE_AYATANA)
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::AYATANA)
+else()
+  pkg_check_modules(APPINDICATOR QUIET IMPORTED_TARGET appindicator3-0.1)
+  if(APPINDICATOR_FOUND)
+    target_compile_definitions(${BINARY_NAME} PRIVATE MATTER_HAS_APPINDICATOR)
+    target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::APPINDICATOR)
+  else()
+    message(WARNING "AppIndicator not found; Linux tray is disabled")
+  endif()
+endif()
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

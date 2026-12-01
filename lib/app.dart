@@ -72,6 +72,7 @@ class _MatterAppState extends ConsumerState<MatterApp> {
   bool _waitingForSelectedRoomSync = false;
   late final DesktopRoomNavigation _desktopRoomNavigation;
   late final NotificationRoomNavigation _notificationRoomNavigation;
+  late final DesktopSettingsNavigation _desktopSettingsNavigation;
   rust.Space? _selectedDesktopSpace;
   _DesktopRoomSource _desktopRoomSource = _DesktopRoomSource.allChats;
   int _navigationRevision = 0;
@@ -117,6 +118,8 @@ class _MatterAppState extends ConsumerState<MatterApp> {
       ..open = _openRoomInPane;
     _notificationRoomNavigation = ref.read(notificationRoomNavigationProvider)
       ..open = _openRoomFromNotification;
+    _desktopSettingsNavigation = ref.read(desktopSettingsNavigationProvider)
+      ..open = _openSettings;
     _verificationTimer = Timer.periodic(
       const Duration(seconds: 1),
       (_) => _checkIncomingVerification(),
@@ -134,6 +137,9 @@ class _MatterAppState extends ConsumerState<MatterApp> {
     }
     if (_notificationRoomNavigation.open == _openRoomFromNotification) {
       _notificationRoomNavigation.open = null;
+    }
+    if (_desktopSettingsNavigation.open == _openSettings) {
+      _desktopSettingsNavigation.open = null;
     }
     _tabPosition.dispose();
     super.dispose();
@@ -198,6 +204,10 @@ class _MatterAppState extends ConsumerState<MatterApp> {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('处理设备验证失败：$error')));
     }
+  }
+
+  void _openSettings() {
+    if (mounted) _onItemTapped(3);
   }
 
   void _onItemTapped(int index) {

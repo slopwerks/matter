@@ -4,6 +4,7 @@
 #include <string>
 
 #include "my_application.h"
+#include "test_config.h"
 #include "window_state.h"
 
 // The activation test takes the existing-window branch, before Flutter starts.
@@ -61,6 +62,7 @@ void test_round_trip() {
   g_remove(state_path().c_str());
   auto* window = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
   restore_window_state(window);
+  gtk_widget_show(GTK_WIDGET(window));
   configure(window, 900, 600);
   gtk_widget_destroy(GTK_WIDGET(window));
   assert_saved(900, 600, false);
@@ -77,6 +79,7 @@ void test_maximized() {
   set_config("[window]\nwidth=900\nheight=600\nmaximized=false\n");
   auto* window = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
   restore_window_state(window);
+  gtk_widget_show(GTK_WIDGET(window));
   configure(window, 900, 600);
   maximize(window, true);
   configure(window, 1280, 1024);
@@ -87,6 +90,10 @@ void test_maximized() {
   restore_window_state(restored);
   save_window_state(restored);
   assert_saved(900, 600, true);
+  // Xvfb has no window manager: clear the initial maximize request before map,
+  // then explicitly deliver the visible restored-to-normal state event.
+  gtk_window_unmaximize(restored);
+  gtk_widget_show(GTK_WIDGET(restored));
   maximize(restored, false);
   configure(restored, 850, 550);
   gtk_widget_destroy(GTK_WIDGET(restored));
@@ -158,6 +165,7 @@ void test_repeated_activation() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  TestConfig config;
   gtk_init(&argc, &argv);
   if (argc == 2 && g_str_equal(argv[1], "--probe-instance")) {
     g_autoptr(MyApplication) app = my_application_new();

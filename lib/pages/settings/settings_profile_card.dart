@@ -62,7 +62,11 @@ class SettingsProfileCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Icon(Icons.edit_outlined, size: 20, color: style.foreground),
+                  Icon(
+                    user == null ? Icons.login_rounded : Icons.edit_outlined,
+                    size: 20,
+                    color: style.foreground,
+                  ),
                 ],
               ),
             ),

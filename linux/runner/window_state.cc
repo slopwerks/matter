@@ -33,6 +33,7 @@ void write_state(const WindowState* state) {
 
 gboolean on_configure(GtkWidget* widget, GdkEventConfigure* event,
                       WindowState* state) {
+  if (!gtk_widget_get_visible(widget)) return FALSE;
   const auto flags = gdk_window_get_state(gtk_widget_get_window(widget));
   if (!state->maximized &&
       !(flags & (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN |
@@ -43,8 +44,10 @@ gboolean on_configure(GtkWidget* widget, GdkEventConfigure* event,
   return FALSE;
 }
 
-gboolean on_window_state(GtkWidget*, GdkEventWindowState* event,
+gboolean on_window_state(GtkWidget* widget, GdkEventWindowState* event,
                          WindowState* state) {
+  // Unmapping can clear compositor state; keep the last visible window state.
+  if (!gtk_widget_get_visible(widget)) return FALSE;
   state->maximized = event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED;
   return FALSE;
 }

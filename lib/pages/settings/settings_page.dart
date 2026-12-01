@@ -309,7 +309,9 @@ class AccountSwitchController {
 }
 
 class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.showBackButton = false});
+
+  final bool showBackButton;
 
   @override
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
@@ -342,7 +344,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _loadAccounts();
     _loadAppVersion();
     _loadCredentialCompatibilityMode();
-    unawaited(refreshCurrentUserProfile(ref));
+    if (ref.read(currentUserProvider) != null) {
+      unawaited(refreshCurrentUserProfile(ref));
+    }
   }
 
   @override
@@ -568,7 +572,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       onTap: () {
         MaterialListDetail.push(
           context,
-          MaterialPageRoute(builder: (_) => const ProfileEditPage()),
+          MaterialPageRoute<void>(
+            builder: (_) => currentUser == null
+                ? const LoginPage(showBackButton: true)
+                : const ProfileEditPage(),
+          ),
         );
       },
     );
@@ -729,9 +737,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     alignment: Alignment.centerLeft,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Text(
-                        '设置',
-                        style: Theme.of(context).textTheme.titleLarge,
+                      child: Row(
+                        children: [
+                          if (widget.showBackButton) const BackButton(),
+                          Text(
+                            '设置',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ],
                       ),
                     ),
                   ),

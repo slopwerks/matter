@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -24,6 +25,7 @@ class _FakeRustApi implements RustLibApi {
       <({String user, String key, bool reset, bool memory})>[];
   int createCalls = 0;
   bool rejectPassword = false;
+  Completer<rust.AuthResult>? pendingAuth;
   static const session = rust.StoredSession(
     userId: _user,
     deviceId: 'EXISTING_DEVICE',
@@ -46,6 +48,7 @@ class _FakeRustApi implements RustLibApi {
       reset: resetSearchIndex,
       memory: useInMemorySearchIndex,
     ));
+    if (pendingAuth != null) return pendingAuth!.future;
     return rust.AuthResult(
       success: !rejectPassword,
       needsUiaa: false,
@@ -113,6 +116,7 @@ void main() {
     api.resumeRequests.clear();
     api.createCalls = 0;
     api.rejectPassword = false;
+    api.pendingAuth = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           channel,
@@ -209,6 +213,60 @@ void main() {
     await submit(tester);
     expect(api.resumeRequests, isEmpty);
     expect(api.createCalls, 1);
+  });
+
+  testWidgets('settings login cannot leave during authentication', (
+    tester,
+  ) async {
+    final auth = Completer<rust.AuthResult>();
+    api.pendingAuth = auth;
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: neuTestTheme(),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const LoginPage(
+                    showBackButton: true,
+                    initialHomeserver: 'https://example.org',
+                    initialUserId: _user,
+                    resumeSession: true,
+                  ),
+                ),
+              ),
+              child: const Text('settings'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('settings'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'password');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(api.resumeRequests, hasLength(1));
+    await tester.tap(find.byType(BackButton));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.byType(LoginPage), findsOneWidget);
+    auth.complete(
+      const rust.AuthResult(
+        success: false,
+        needsUiaa: false,
+        error: 'Invalid password',
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginPage), findsNothing);
+    expect(find.text('settings'), findsOneWidget);
   });
 
   testWidgets('hard logout uses fresh authentication', (tester) async {

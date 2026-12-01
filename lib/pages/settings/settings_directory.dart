@@ -68,6 +68,7 @@ extension _MaterialSettingsDirectory on _SettingsPageState {
         title: '设置',
         hint: '搜索设置或开关',
         query: _query,
+        leading: widget.showBackButton ? const BackButton() : null,
         searchBuilder: (focus) => AppSearchField(
           controller: _searchController,
           focusNode: focus,

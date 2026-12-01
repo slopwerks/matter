@@ -363,12 +363,14 @@ extension _SettingsSections on _SettingsPageState {
             icon: Icons.devices_rounded,
             title: '设备与加密',
             subtitle: '登录设备、验证与加密恢复',
-            onTap: () {
-              MaterialListDetail.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => const EncryptionPage()),
-              );
-            },
+            onTap: currentUser == null
+                ? null
+                : () => MaterialListDetail.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const EncryptionPage(),
+                    ),
+                  ),
           ),
         ],
       ),
