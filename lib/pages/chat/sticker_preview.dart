@@ -116,6 +116,9 @@ class RemoteStickerPreview extends ConsumerStatefulWidget {
   final StickerItem sticker;
   final BoxFit fit;
   final String? fallback;
+
+  /// Target width in device pixels. Height follows the sticker's aspect ratio,
+  /// so tall stickers keep their detail instead of being boxed to a square.
   final int? cacheDimension;
 
   const RemoteStickerPreview({
@@ -185,7 +188,6 @@ class _RemoteStickerPreviewState extends ConsumerState<RemoteStickerPreview> {
         imageUrl: resolvedUrl,
         fit: widget.fit,
         cacheWidth: cacheDimension,
-        cacheHeight: cacheDimension,
         onLoaded: sourceUrl.startsWith('mxc://')
             ? () {
                 if (_sourceUrl == sourceUrl) {
