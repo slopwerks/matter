@@ -14,6 +14,7 @@ import '../../src/rust/api/matrix.dart'
 import '../../widgets/sheets.dart';
 import '../../theme/neu_colors.dart';
 import '../../theme/material_theme.dart';
+import '../../widgets/image_pacing.dart';
 import 'sticker_catalog.dart';
 import 'sticker_preview.dart';
 import 'desktop_picker_preview.dart';
@@ -51,6 +52,10 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   // Scroll updates must not rebuild the panel: only the pack strip and the
   // section headers listen to the active pack.
   final ValueNotifier<int> _activePackIndex = ValueNotifier<int>(0);
+  final ImagePaintBudget _paintBudget = ImagePaintBudget(maxPerFrame: 2);
+  final ImageDecodeLimiter _decodeLimiter = ImageDecodeLimiter(
+    maxConcurrent: 2,
+  );
   bool _isJumpingToPack = false;
 
   int _gridColumnsForWidth(double width) {
@@ -314,6 +319,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       _hideHoldPreview();
     }
     if (notification is ScrollUpdateNotification) {
+      _paintBudget.poke();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _updateActivePackByViewport();
       });
@@ -378,6 +384,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   @override
   void dispose() {
     _hideHoldPreview();
+    _paintBudget.dispose();
     _activePackIndex.dispose();
     _packStripController.dispose();
     super.dispose();
@@ -570,6 +577,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
               );
               final headerExtent = _packHeaderExtent(context);
               _measureRows(packs, columns, cellSize, headerExtent);
+              _paintBudget.poke();
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (mounted) _updateActivePackByViewport();
               });
@@ -746,6 +754,8 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       key: stickerKey,
       sticker: sticker,
       cacheWidth: cacheWidth,
+      paintBudget: _paintBudget,
+      decodeLimiter: _decodeLimiter,
       onTap: () {
         _hideHoldPreview();
         final sourceRect = _globalRectFor(stickerKey);
@@ -983,6 +993,8 @@ class _PackThumb extends StatelessWidget {
 class _StickerCard extends StatelessWidget {
   final StickerItem sticker;
   final int? cacheWidth;
+  final ImagePaintBudget? paintBudget;
+  final ImageDecodeLimiter? decodeLimiter;
   final VoidCallback onTap;
   final GestureLongPressStartCallback onLongPressStart;
   final GestureLongPressMoveUpdateCallback onLongPressMoveUpdate;
@@ -993,6 +1005,8 @@ class _StickerCard extends StatelessWidget {
     super.key,
     required this.sticker,
     this.cacheWidth,
+    this.paintBudget,
+    this.decodeLimiter,
     required this.onTap,
     required this.onLongPressStart,
     required this.onLongPressMoveUpdate,
@@ -1023,6 +1037,8 @@ class _StickerCard extends StatelessWidget {
             child: RemoteStickerPreview(
               sticker: sticker,
               cacheDimension: cacheWidth,
+              paintBudget: paintBudget,
+              decodeLimiter: decodeLimiter,
             ),
           ),
         ),

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -13,6 +14,7 @@ import '../providers/auth_provider.dart';
 import '../providers/chat_provider.dart';
 import '../providers/connection_provider.dart';
 import '../theme/neu_colors.dart';
+import 'image_pacing.dart';
 
 class AppAvatar extends ConsumerStatefulWidget {
   final double size;
@@ -199,6 +201,8 @@ class _AuthenticatedImage extends ConsumerStatefulWidget {
   final int? cacheHeight;
   final bool useOldImageOnUrlChange;
   final Widget? loadingPlaceholder;
+  final ImagePaintBudget? paintBudget;
+  final ImageDecodeLimiter? decodeLimiter;
 
   const _AuthenticatedImage({
     super.key,
@@ -216,6 +220,8 @@ class _AuthenticatedImage extends ConsumerStatefulWidget {
     this.cacheHeight,
     this.useOldImageOnUrlChange = false,
     this.loadingPlaceholder,
+    this.paintBudget,
+    this.decodeLimiter,
   });
 
   @override
@@ -232,6 +238,8 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
   bool _decodeRecoveryAttempted = false;
   bool _decodeFailed = false;
   bool _successNotified = false;
+  bool _paintAllowed = false;
+  bool _paintRequested = false;
   ui.Image? _lastReadyImage;
   Object? _cachedImageSignature;
   Widget? _cachedImageWidget;
@@ -327,9 +335,69 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
     _successNotified = false;
   }
 
+  String get _paintGateKey =>
+      '${widget.url}\u0000${widget.cacheWidth ?? 0}x${widget.cacheHeight ?? 0}';
+
+  /// Returns false while this image is waiting for a first-paint slot.
+  ///
+  /// Images that are already in the decoded cache have warm textures, so they
+  /// are never paced; only genuinely new first paints go through the budget.
+  bool _mayPaint() {
+    final budget = widget.paintBudget;
+    if (budget == null || budget.isDisposed || _paintAllowed) return true;
+    if (!_paintRequested) {
+      _paintRequested = true;
+      final key = _paintGateKey;
+      budget.request(
+        isValid: () => mounted && !_paintAllowed && _paintGateKey == key,
+        isVisible: () =>
+            mounted && _paintGateKey == key && _isVisibleInViewport(),
+        onGrant: () {
+          if (!mounted || _paintGateKey != key) return;
+          setState(() => _paintAllowed = true);
+        },
+      );
+    }
+    return false;
+  }
+
+  bool _isVisibleInViewport() {
+    if (!mounted) return false;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    final RenderObject? viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport is RenderBox && viewport.attached && viewport.hasSize) {
+      final topLeft = box.localToGlobal(Offset.zero, ancestor: viewport);
+      final bottomRight = box.localToGlobal(
+        box.size.bottomRight(Offset.zero),
+        ancestor: viewport,
+      );
+      return Rect.fromPoints(
+        topLeft,
+        bottomRight,
+      ).overlaps(Offset.zero & viewport.size);
+    }
+    return true;
+  }
+
+  Widget _loadingIndicator(BuildContext context) => Center(
+    child: CircularProgressIndicator(
+      color: context.neu.accent,
+      strokeWidth: 1.5,
+    ),
+  );
+
   @override
   void didUpdateWidget(covariant _AuthenticatedImage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.url != oldWidget.url ||
+        widget.cacheWidth != oldWidget.cacheWidth ||
+        widget.cacheHeight != oldWidget.cacheHeight ||
+        widget.paintBudget != oldWidget.paintBudget ||
+        widget.decodeLimiter != oldWidget.decodeLimiter) {
+      _paintAllowed = false;
+      _paintRequested = false;
+    }
     if (widget.userId != oldWidget.userId ||
         widget.homeserver != oldWidget.homeserver ||
         (!widget.useOldImageOnUrlChange && widget.url != oldWidget.url)) {
@@ -400,6 +468,8 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
       widget.cacheWidth,
       widget.cacheHeight,
       widget.useOldImageOnUrlChange,
+      _paintAllowed,
+      widget.decodeLimiter,
       colors.accent,
       colors.textTertiary,
       Theme.of(context).brightness,
@@ -432,8 +502,12 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
       imageBuilder: (context, imageProvider) {
         final source = widget;
         final generation = _generation;
+        final decodeLimiter = widget.decodeLimiter;
+        final provider = _effectiveImageProvider(imageProvider);
         return Image(
-          image: _effectiveImageProvider(imageProvider),
+          image: decodeLimiter == null
+              ? provider
+              : PacedImageProvider(provider, decodeLimiter),
           fit: widget.fit ?? BoxFit.cover,
           width: widget.width,
           height: widget.height,
@@ -473,6 +547,9 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
                 });
               }
             }
+            if (frame != null && !synchronous && !_mayPaint()) {
+              return widget.loadingPlaceholder ?? const SizedBox.expand();
+            }
             return child;
           },
         );
@@ -480,12 +557,7 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
       placeholder: (context, _) =>
           _retainedImage() ??
           widget.loadingPlaceholder ??
-          Center(
-            child: CircularProgressIndicator(
-              color: context.neu.accent,
-              strokeWidth: 1.5,
-            ),
-          ),
+          _loadingIndicator(context),
       errorWidget: (context, url, error) {
         final source = widget;
         final generation = _generation;
@@ -557,6 +629,8 @@ class AuthenticatedImageMessage extends ConsumerWidget {
   final VoidCallback? onError;
   final int? cacheWidth;
   final int? cacheHeight;
+  final ImagePaintBudget? paintBudget;
+  final ImageDecodeLimiter? decodeLimiter;
 
   const AuthenticatedImageMessage({
     super.key,
@@ -569,6 +643,8 @@ class AuthenticatedImageMessage extends ConsumerWidget {
     this.onError,
     this.cacheWidth,
     this.cacheHeight,
+    this.paintBudget,
+    this.decodeLimiter,
   });
 
   @override
@@ -612,6 +688,8 @@ class AuthenticatedImageMessage extends ConsumerWidget {
       cacheHeight: cacheHeight,
       useOldImageOnUrlChange: true,
       loadingPlaceholder: loadingPlaceholder,
+      paintBudget: paintBudget,
+      decodeLimiter: decodeLimiter,
     );
 
     if (onTap != null) {
