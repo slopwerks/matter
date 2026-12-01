@@ -1,13 +1,39 @@
 #include <cstring>
+#include <initializer_list>
 #include <flutter_linux/flutter_linux.h>
+#include <glib/gstdio.h>
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/gdkwayland.h>
 #endif
+#ifdef MATTER_USE_AYATANA
 #include <libayatana-appindicator/app-indicator.h>
+#else
+#include <libappindicator/app-indicator.h>
+#endif
 
+namespace {
+const gchar *method_name;
+bool method_success;
+const gchar *test_method_name(FlMethodCall *) { return method_name; }
+gboolean test_method_success(FlMethodCall *, FlValue *, GError **) {
+  method_success = true;
+  return TRUE;
+}
+gboolean test_method_not_implemented(FlMethodCall *, GError **) {
+  method_success = false;
+  return TRUE;
+}
+} // namespace
+
+#define fl_method_call_get_name test_method_name
+#define fl_method_call_respond_success test_method_success
+#define fl_method_call_respond_not_implemented test_method_not_implemented
 #define private public
 #include "../linux_tray.cc"
 #undef private
+#undef fl_method_call_get_name
+#undef fl_method_call_respond_success
+#undef fl_method_call_respond_not_implemented
 
 namespace {
 GtkApplication *application;
@@ -23,6 +49,9 @@ void setup(Fixture *f, gconstpointer) {
   f->app = application;
   f->window = GTK_WINDOW(gtk_application_window_new(f->app));
   g_object_ref_sink(f->window);
+  g_autofree gchar *path = g_build_filename(
+      g_get_user_config_dir(), APPLICATION_ID, "window.ini", nullptr);
+  g_remove(path);
   restore_window_state(f->window);
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   f->engine = fl_engine_new_headless(project);
@@ -112,6 +141,101 @@ void restore_render_surface(Fixture *f, gconstpointer) {
 #endif
 }
 
+void notification_show(Fixture *f, gconstpointer) {
+  LinuxTray::connection(nullptr, TRUE, f->tray);
+  bool ready = false;
+  for (const auto *name : {"ready", "show", "dispose", "show"}) {
+    g_assert_true(f->tray->hide());
+    method_name = name;
+    method_success = false;
+    LinuxTray::method(nullptr, nullptr, f->tray);
+    g_assert_true(method_success);
+    const bool show = strcmp(name, "show") == 0;
+    g_assert_cmpint(gtk_widget_get_visible(GTK_WIDGET(f->window)), ==, show);
+    if (!show)
+      ready = strcmp(name, "ready") == 0;
+    g_assert_cmpint(f->tray->ready_, ==, ready);
+    g_assert_cmpint(gtk_widget_get_sensitive(f->tray->settings_), ==, ready);
+  }
+}
+
+void initial_map() {
+  auto *window = GTK_WINDOW(gtk_application_window_new(application));
+  auto *content = gtk_drawing_area_new();
+  gtk_container_add(GTK_CONTAINER(window), content);
+  g_autoptr(FlDartProject) project = fl_dart_project_new();
+  g_autoptr(FlEngine) engine = fl_engine_new_headless(project);
+  new LinuxTray(window, fl_engine_get_binary_messenger(engine), "/tmp");
+  int maps = 0;
+  g_signal_connect(content, "map",
+                   G_CALLBACK(+[](GtkWidget *, gpointer data) {
+                     ++*static_cast<int *>(data);
+                   }),
+                   &maps);
+  gtk_widget_show_all(GTK_WIDGET(window));
+  g_assert_cmpint(maps, ==, 1);
+  gtk_widget_destroy(GTK_WIDGET(window));
+}
+
+void emit_state(GtkWindow *window, bool maximized) {
+  GdkEventWindowState event{};
+  event.type = GDK_WINDOW_STATE;
+  event.changed_mask = GDK_WINDOW_STATE_MAXIMIZED;
+  event.new_window_state =
+      static_cast<GdkWindowState>(maximized ? GDK_WINDOW_STATE_MAXIMIZED : 0);
+  gboolean handled = FALSE;
+  g_signal_emit_by_name(window, "window-state-event", &event, &handled);
+}
+
+void emit_configure(GtkWindow *window, int width, int height) {
+  GdkEventConfigure event{};
+  event.type = GDK_CONFIGURE;
+  event.width = width;
+  event.height = height;
+  gboolean handled = FALSE;
+  g_signal_emit_by_name(window, "configure-event", &event, &handled);
+}
+
+void assert_saved_state(int width, int height, bool maximized) {
+  g_autofree gchar *path = g_build_filename(
+      g_get_user_config_dir(), APPLICATION_ID, "window.ini", nullptr);
+  g_autoptr(GKeyFile) file = g_key_file_new();
+  g_assert_true(g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr));
+  g_assert_cmpint(g_key_file_get_integer(file, "window", "width", nullptr), ==,
+                  width);
+  g_assert_cmpint(g_key_file_get_integer(file, "window", "height", nullptr), ==,
+                  height);
+  g_assert_cmpint(g_key_file_get_boolean(file, "window", "maximized", nullptr),
+                  ==, maximized);
+}
+
+void hidden_window_state(Fixture *f, gconstpointer) {
+  // Start from a known normal size, regardless of a previous test's saved state.
+  emit_state(f->window, false);
+  emit_configure(f->window, 900, 600);
+  emit_state(f->window, true);
+  emit_configure(f->window, 1280, 1024);
+  LinuxTray::connection(nullptr, TRUE, f->tray);
+  g_assert_true(f->tray->hide());
+  assert_saved_state(900, 600, true);
+  // A compositor may clear maximize and send a final configure after unmap.
+  emit_state(f->window, false);
+  emit_configure(f->window, 320, 240);
+  // Application shutdown saves all windows, including hidden ones.
+  save_window_state(f->window);
+  assert_saved_state(900, 600, true);
+  gtk_widget_destroy(GTK_WIDGET(f->window));
+  assert_saved_state(900, 600, true);
+}
+
+void mapped_window_state(Fixture *f, gconstpointer) {
+  emit_state(f->window, true);
+  emit_state(f->window, false);
+  emit_configure(f->window, 850, 550);
+  save_window_state(f->window);
+  assert_saved_state(850, 550, false);
+}
+
 void settings_menu(Fixture *f, gconstpointer) {
   g_assert_false(gtk_widget_get_sensitive(f->tray->settings_));
   LinuxTray::connection(nullptr, TRUE, f->tray);
@@ -167,6 +291,13 @@ int main(int argc, char **argv) {
              restore_render_surface, teardown);
   g_test_add("/tray/settings-menu", Fixture, nullptr, setup, settings_menu,
              teardown);
+  g_test_add("/tray/notification-show", Fixture, nullptr, setup,
+             notification_show, teardown);
+  g_test_add_func("/tray/initial-map", initial_map);
+  g_test_add("/tray/hidden-window-state", Fixture, nullptr, setup,
+             hidden_window_state, teardown);
+  g_test_add("/tray/mapped-window-state", Fixture, nullptr, setup,
+             mapped_window_state, teardown);
   g_test_add_func("/tray/quit-hidden", quit_hidden);
   int result = g_test_run();
   g_object_unref(application);

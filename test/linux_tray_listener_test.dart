@@ -113,6 +113,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('show is Linux-only and optional without native tray', (
+    tester,
+  ) async {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await showLinuxWindow();
+    expect(calls, ['show']);
+    calls.clear();
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await showLinuxWindow();
+    expect(calls, isEmpty);
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (
+      _,
+    ) async {
+      throw MissingPluginException();
+    });
+    await showLinuxWindow();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shell callback runs after returning to first route', (
     tester,
   ) async {
@@ -153,6 +173,48 @@ void main() {
     await _openSettings(tester);
     expect(find.text('home'), findsOneWidget);
     expect(find.text('standalone settings'), findsNothing);
+  });
+
+  testWidgets('mounting shell delivers the pending request once registered', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      _app(
+        navigatorKey: GlobalKey<NavigatorState>(),
+        showMainApp: () => true,
+        container: container,
+      ),
+    );
+    await _openSettings(tester);
+    await _openSettings(tester);
+    var opened = 0;
+    container.read(desktopSettingsNavigationProvider).open = () => opened++;
+    await tester.pump();
+    expect(opened, 1);
+    await tester.pump();
+    expect(opened, 1);
+  });
+
+  testWidgets('disposing listener cancels pending settings request', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      _app(
+        navigatorKey: GlobalKey<NavigatorState>(),
+        showMainApp: () => true,
+        container: container,
+      ),
+    );
+    await _openSettings(tester);
+    await tester.pumpWidget(const SizedBox());
+    var opened = 0;
+    container.read(desktopSettingsNavigationProvider).open = () => opened++;
+    await tester.pump();
+    expect(opened, 0);
   });
 
   testWidgets('logged-out settings deduplicates and can reopen after Back', (

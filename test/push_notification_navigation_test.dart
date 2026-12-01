@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matter/app.dart';
 import 'package:matter/features/push/fcm_push_runtime.dart';
+import 'package:matter/features/desktop/linux_tray_listener.dart';
+import 'package:matter/features/push/desktop_notification_listener.dart';
+import 'package:matter/features/push/desktop_notification_runtime.dart';
 import 'package:matter/features/push/firebase_client_config.dart';
 import 'package:matter/features/push/push_notification_listener.dart';
 import 'package:matter/features/push/push_providers.dart';
@@ -38,6 +41,9 @@ class _NavTestRustApi implements RustLibApi {
   @override
   Future<rust.UserProfile> crateApiMatrixGetProfile() async =>
       const rust.UserProfile(userId: _userId, displayName: 'Alice');
+
+  @override
+  Future<List<rust.AccountInfo>> crateApiMatrixListAccounts() async => const [];
 
   @override
   Future<rust.IgnoredUsers> crateApiMatrixGetIgnoredUsers() async =>
@@ -177,6 +183,18 @@ class _NavTestRustApi implements RustLibApi {
   }
 }
 
+class _DesktopRuntime extends DesktopNotificationRuntime {
+  final clicks = StreamController<PushTarget>.broadcast();
+  @override
+  Stream<PushTarget> get opened => clicks.stream;
+  @override
+  Future<void> cancelRoom(
+    String userId,
+    String roomId, {
+    List<String>? eventIds,
+  }) async {}
+}
+
 class _NoopAccountSwitchController extends AccountSwitchController {
   _NoopAccountSwitchController(super.ref);
 
@@ -204,8 +222,10 @@ _pumpApp(
   _NavTestRustApi api, {
   ThemeFamily family = ThemeFamily.neu,
   TargetPlatform platform = TargetPlatform.android,
+  Size size = const Size(420, 820),
+  _DesktopRuntime? desktopRuntime,
 }) async {
-  tester.view.physicalSize = const Size(420, 820);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
 
   final navigatorKey = GlobalKey<NavigatorState>();
@@ -216,8 +236,21 @@ _pumpApp(
       ),
       pushLifecycleProvider.overrideWith((_) {}),
       pushReadStateProvider.overrideWith((_) {}),
+      desktopNotificationEventsProvider.overrideWith(
+        (_) => const Stream.empty(),
+      ),
+      if (desktopRuntime != null)
+        desktopNotificationRuntimeProvider.overrideWithValue(desktopRuntime),
     ],
   );
+  container.read(sessionsProvider.notifier).value = const [
+    rust.StoredSession(
+      homeserverUrl: "https://example.org",
+      accessToken: "test",
+      userId: _userId,
+      deviceId: "test",
+    ),
+  ];
   container.read(isLoggedInProvider.notifier).value = true;
   container.read(sessionReadyProvider.notifier).value = true;
   container.read(currentUserProvider.notifier).value = const CurrentUser(
@@ -246,6 +279,17 @@ _pumpApp(
         child: MaterialApp(
           navigatorKey: navigatorKey,
           theme: theme,
+          builder: (_, child) => LinuxTrayListener(
+            navigatorKey: navigatorKey,
+            showMainApp: () => true,
+            settingsBuilder: (_) => const SizedBox(),
+            child: desktopRuntime == null
+                ? child!
+                : DesktopNotificationListener(
+                    navigatorKey: navigatorKey,
+                    child: child!,
+                  ),
+          ),
           home: const MatterApp(),
         ),
       ),
@@ -454,6 +498,78 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
+
+  for (final family in ThemeFamily.values) {
+    for (final width in [600.0, 1200.0]) {
+      testWidgets('Linux tray settings and notification wake $family $width', (
+        tester,
+      ) async {
+        const tray = MethodChannel('moe.aks.matter/tray');
+        final calls = <String>[];
+        bindingHandler(MethodCall call) async {
+          calls.add(call.method);
+        }
+
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          tray,
+          bindingHandler,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            tray,
+            null,
+          ),
+        );
+        final runtime = _DesktopRuntime();
+        addTearDown(() async {
+          await runtime.clicks.close();
+          runtime.dispose();
+        });
+        final app = await _pumpApp(
+          tester,
+          api,
+          family: family,
+          platform: TargetPlatform.linux,
+          size: Size(width, 900),
+          desktopRuntime: runtime,
+        );
+        app.navigatorKey.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                const Scaffold(body: Text('Nested settings detail')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          tray.name,
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('openSettings'),
+          ),
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+        expect(app.container.read(navigationIndexProvider), 3);
+        expect(find.text('Nested settings detail'), findsNothing);
+        expect(find.byType(SettingsPage), findsOneWidget);
+        expect(calls, isNot(contains("show")));
+        runtime.clicks.add(
+          const PushTarget(
+            userId: _userId,
+            roomId: '!roomA:example.org',
+            eventId: r'$desktop',
+            registrationId: 'desktop',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(calls, contains('show'));
+        expect(find.byType(ChatDetailPage), findsOneWidget);
+        expect(
+          app.navigatorKey.currentState!.canPop(),
+          family == ThemeFamily.neu && width < 960,
+        );
+      }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+    }
+  }
 
   testWidgets(
     'PushNotificationListener falls back to root push without shell opener',

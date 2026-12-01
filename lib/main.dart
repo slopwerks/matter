@@ -490,13 +490,7 @@ class _AppRootState extends ConsumerState<_AppRoot>
           child: LinuxTrayListener(
             navigatorKey: _navigatorKey,
             showMainApp: () => ref.read(isLoggedInProvider) || _restoring,
-            settingsBuilder: (_) => Scaffold(
-              appBar: AppBar(
-                leading: const BackButton(),
-                title: const Text('设置'),
-              ),
-              body: const SettingsPage(),
-            ),
+            settingsBuilder: (_) => const SettingsPage(showBackButton: true),
             child: appContent,
           ),
         );

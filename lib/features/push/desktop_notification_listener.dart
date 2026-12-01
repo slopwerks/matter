@@ -11,6 +11,7 @@ import '../../providers/chat_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../src/rust/api/matrix.dart' as matrix;
 import '../../src/rust/api/matrix/desktop_notifications.dart' as rust;
+import '../desktop/linux_tray_listener.dart' show showLinuxWindow;
 import '../diagnostics/diagnostic_exporter.dart' show redactLogMessage;
 import 'desktop_notification_runtime.dart';
 import 'desktop_notification_settings.dart';
@@ -132,6 +133,8 @@ class _DesktopNotificationListenerState
         }
         final navigator = widget.navigatorKey.currentState;
         if (navigator == null) continue;
+        await showLinuxWindow();
+        if (!mounted) return;
         navigator.popUntil((route) => route.isFirst);
         await ref.read(accountSwitchControllerProvider).switchTo(target.userId);
         if (!mounted || ref.read(activeUserIdProvider) != target.userId) {

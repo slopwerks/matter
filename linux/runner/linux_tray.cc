@@ -73,6 +73,7 @@ private:
   FlMethodChannel *channel_;
   bool connected_ = false;
   bool ready_ = false;
+  bool mapped_once_ = false;
 
   GtkWidget *add_item(const gchar *label, GCallback callback) {
     auto *item = gtk_menu_item_new_with_label(label);
@@ -136,9 +137,13 @@ private:
     }
   }
 
-  static void mapped(GtkWidget *window, gpointer) {
+  static void mapped(GtkWidget *window, gpointer data) {
 #ifdef GDK_WINDOWING_WAYLAND
-    if (!GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(window)))
+    auto *self = static_cast<LinuxTray *>(data);
+    const bool restoring = self->mapped_once_;
+    self->mapped_once_ = true;
+    if (!restoring ||
+        !GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(window)))
       return;
     // GTK maps children before recreating the toplevel Wayland surface.
     // Remap the content once that surface exists so Flutter can rebind it.
@@ -161,12 +166,15 @@ private:
   static void method(FlMethodChannel *, FlMethodCall *call, gpointer data) {
     auto *self = static_cast<LinuxTray *>(data);
     const gchar *name = fl_method_call_get_name(call);
-    if (strcmp(name, "ready") != 0 && strcmp(name, "dispose") != 0) {
+    if (strcmp(name, "show") == 0) {
+      self->show();
+    } else if (strcmp(name, "ready") == 0 || strcmp(name, "dispose") == 0) {
+      self->ready_ = strcmp(name, "ready") == 0;
+      gtk_widget_set_sensitive(self->settings_, self->ready_);
+    } else {
       fl_method_call_respond_not_implemented(call, nullptr);
       return;
     }
-    self->ready_ = strcmp(name, "ready") == 0;
-    gtk_widget_set_sensitive(self->settings_, self->ready_);
     fl_method_call_respond_success(call, nullptr, nullptr);
   }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../src/rust/api/matrix.dart' as rust;
@@ -40,7 +42,29 @@ final notificationRoomNavigationProvider = Provider<NotificationRoomNavigation>(
 
 /// Allows root-level desktop integrations to select the shell's Settings tab.
 class DesktopSettingsNavigation {
-  void Function()? open;
+  void Function()? _open;
+  bool _pending = false;
+
+  void Function()? get open => _open;
+  set open(void Function()? callback) {
+    _open = callback;
+    if (callback != null && _pending) {
+      scheduleMicrotask(() {
+        if (_pending && _open != null) {
+          _pending = false;
+          _open!();
+        }
+      });
+    }
+  }
+
+  void openSettings() {
+    final callback = _open;
+    _pending = callback == null;
+    callback?.call();
+  }
+
+  void cancelPending() => _pending = false;
 }
 
 final desktopSettingsNavigationProvider = Provider<DesktopSettingsNavigation>(
