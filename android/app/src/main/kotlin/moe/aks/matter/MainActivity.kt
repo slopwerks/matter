@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : FlutterActivity() {
     private var storageBridge: StorageBridge? = null
+    private var imageThumbnails: ImageThumbnailBridge? = null
     private var homeBack: HomePredictiveBack? = null
     private var routeBack: RouteSnapshotBack? = null
     private var routeBackChannel: MethodChannel? = null
@@ -56,6 +57,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         // The engine outlives this activity, so no handler may keep it alive.
+        imageThumbnails?.dispose()
+        imageThumbnails = null
         routeBackChannel?.setMethodCallHandler(null)
         routeBackChannel = null
         homeBackChannel?.setMethodCallHandler(null)
@@ -101,6 +104,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ClipboardBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        imageThumbnails?.dispose()
+        imageThumbnails = ImageThumbnailBridge(flutterEngine.dartExecutor.binaryMessenger)
         routeBackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moe.aks.matter/route_back").also { channel ->
             if (Build.VERSION.SDK_INT >= 34) {
                 routeBack?.dispose()

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 
@@ -41,6 +42,7 @@ class MessageInput extends ConsumerStatefulWidget {
   final int totalMembers;
   final InputPanelMode panelMode;
   final double pickerHeight;
+  final ValueListenable<({double height, bool resizing})>? pickerExtent;
   final double pickerFullHeight;
   final double pickerBaseHeight;
   final double pickerMaxHeight;
@@ -67,6 +69,7 @@ class MessageInput extends ConsumerStatefulWidget {
     required this.totalMembers,
     required this.panelMode,
     required this.pickerHeight,
+    this.pickerExtent,
     required this.pickerFullHeight,
     required this.pickerBaseHeight,
     required this.pickerMaxHeight,
@@ -854,115 +857,109 @@ class MessageInputState extends ConsumerState<MessageInput> {
               ),
               _ComposerPickerMeasure(
                 onHeightLayout: (height) => _renderedPickerHeight = height,
-                child: AnimatedContainer(
-                  duration: widget.animatePickerHeight
-                      ? const Duration(milliseconds: 180)
-                      : Duration.zero,
-                  curve: Curves.easeOutCubic,
-                  width: double.infinity,
+                child: _ComposerPickerViewport(
+                  extent: widget.pickerExtent,
+                  baseHeight: widget.pickerBaseHeight,
                   height:
                       _isDesktop && visiblePickerMode == InputPanelMode.emoji
                       ? 0
                       : widget.pickerHeight,
-                  child: ClipRect(
-                    child: OverflowBox(
-                      alignment: Alignment.topCenter,
-                      minHeight: panelContentHeight,
-                      maxHeight: panelContentHeight,
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: panelContentHeight,
-                        child:
-                            (_isDesktop &&
-                                    visiblePickerMode ==
-                                        InputPanelMode.emoji) ||
-                                widget.pickerHeight <= 0 &&
-                                    widget.panelMode !=
-                                        InputPanelMode.attachment
-                            ? const SizedBox.shrink()
-                            : switch (visiblePickerMode) {
-                                InputPanelMode.emoji => ComposerPickerPanel(
-                                  key: ValueKey(
-                                    'composer_picker_${widget.roomId}_$_pickerInstance',
-                                  ),
-                                  height: widget.pickerBaseHeight,
-                                  maxHeight: widget.pickerMaxHeight,
-                                  roomId: widget.roomId,
-                                  tab: _pickerTab,
-                                  onTabChanged: (tab) =>
-                                      setState(() => _pickerTab = tab),
-                                  onEmojiSelected: _insertEmoji,
-                                  onStickerSelected: (sticker, sourceRect) {
-                                    _sender.sendSticker(sticker, sourceRect);
-                                  },
-                                  onHeightChanged: widget.onPickerHeightChanged,
-                                ),
-                                InputPanelMode.attachment => Focus(
-                                  canRequestFocus: false,
-                                  skipTraversal: true,
-                                  onFocusChange: _handleAttachmentFocusChanged,
-                                  child: AttachmentPicker(
-                                    key: ValueKey(
-                                      'attachment_picker_${_draftKey.userId}_${widget.roomId}',
-                                    ),
-                                    composerController: _controller,
-                                    composerDraft: pendingImages,
-                                    onPaste: _clipboardFilesForPanel,
-                                    onImagesSelected: (items) {
-                                      if (ref.read(activeUserIdProvider) !=
-                                              _draftKey.userId ||
-                                          pendingImages.isSending) {
-                                        return;
-                                      }
-                                      pendingImages.addItems(items);
-                                    },
-                                    onImagesDeselected: (items) {
-                                      if (ref.read(activeUserIdProvider) !=
-                                              _draftKey.userId ||
-                                          pendingImages.isSending) {
-                                        return;
-                                      }
-                                      pendingImages.selected.removeWhere(
-                                        (item) => items.contains(item),
-                                      );
-                                      pendingImages.selectionChanged();
-                                      pendingImages.discardUnselected();
-                                    },
-                                    roomId: widget.roomId,
-                                    accountUserId: _draftKey.userId,
-                                    onRefresh: (roomId) =>
-                                        refreshMessages(ref, roomId),
-                                    resolveSendPresentation:
-                                        widget.resolveSendPresentation,
-                                    onMessageSent: widget.onMessageSent,
-                                    onMessageQueued: widget.onMessageQueued,
-                                    totalMembers: widget.totalMembers,
-                                    height: attachmentKeyboard
-                                        ? widget.pickerHeight
-                                        : widget.pickerBaseHeight,
-                                    maxHeight: attachmentKeyboard
-                                        ? widget.pickerHeight
-                                        : widget.pickerMaxHeight,
-                                    onHeightChanged: (height) {
-                                      if (!attachmentKeyboard) {
-                                        widget.onPickerHeightChanged(height);
-                                      }
-                                    },
-                                    onClose: () {
-                                      if (pendingImages.selected.isNotEmpty) {
-                                        showKeyboard();
-                                      } else {
-                                        widget.onPanelModeChanged(
-                                          InputPanelMode.none,
-                                        );
-                                      }
-                                    },
-                                  ),
-                                ),
-                                _ => const SizedBox.shrink(),
+                  dynamicHeight:
+                      !_isDesktop &&
+                      !attachmentKeyboard &&
+                      (widget.panelMode == InputPanelMode.emoji ||
+                          widget.panelMode == InputPanelMode.attachment),
+                  animate: widget.animatePickerHeight,
+                  contentHeight: panelContentHeight,
+                  child: SizedBox(
+                    width: double.infinity,
+                    child:
+                        (_isDesktop &&
+                                visiblePickerMode == InputPanelMode.emoji) ||
+                            widget.pickerHeight <= 0 &&
+                                widget.panelMode != InputPanelMode.attachment
+                        ? const SizedBox.shrink()
+                        : switch (visiblePickerMode) {
+                            InputPanelMode.emoji => ComposerPickerPanel(
+                              key: ValueKey(
+                                'composer_picker_${widget.roomId}_$_pickerInstance',
+                              ),
+                              height: widget.pickerBaseHeight,
+                              maxHeight: widget.pickerMaxHeight,
+                              roomId: widget.roomId,
+                              tab: _pickerTab,
+                              onTabChanged: (tab) =>
+                                  setState(() => _pickerTab = tab),
+                              onEmojiSelected: _insertEmoji,
+                              onStickerSelected: (sticker, sourceRect) {
+                                _sender.sendSticker(sticker, sourceRect);
                               },
-                      ),
-                    ),
+                              onHeightChanged: widget.onPickerHeightChanged,
+                            ),
+                            InputPanelMode.attachment => Focus(
+                              canRequestFocus: false,
+                              skipTraversal: true,
+                              onFocusChange: _handleAttachmentFocusChanged,
+                              child: AttachmentPicker(
+                                key: ValueKey(
+                                  'attachment_picker_${_draftKey.userId}_${widget.roomId}',
+                                ),
+                                composerController: _controller,
+                                composerDraft: pendingImages,
+                                onPaste: _clipboardFilesForPanel,
+                                onImagesSelected: (items) {
+                                  if (ref.read(activeUserIdProvider) !=
+                                          _draftKey.userId ||
+                                      pendingImages.isSending) {
+                                    return;
+                                  }
+                                  pendingImages.addItems(items);
+                                },
+                                onImagesDeselected: (items) {
+                                  if (ref.read(activeUserIdProvider) !=
+                                          _draftKey.userId ||
+                                      pendingImages.isSending) {
+                                    return;
+                                  }
+                                  pendingImages.selected.removeWhere(
+                                    (item) => items.contains(item),
+                                  );
+                                  pendingImages.selectionChanged();
+                                  pendingImages.discardUnselected();
+                                },
+                                roomId: widget.roomId,
+                                accountUserId: _draftKey.userId,
+                                onRefresh: (roomId) =>
+                                    refreshMessages(ref, roomId),
+                                resolveSendPresentation:
+                                    widget.resolveSendPresentation,
+                                onMessageSent: widget.onMessageSent,
+                                onMessageQueued: widget.onMessageQueued,
+                                totalMembers: widget.totalMembers,
+                                height: attachmentKeyboard
+                                    ? widget.pickerHeight
+                                    : widget.pickerBaseHeight,
+                                maxHeight: attachmentKeyboard
+                                    ? widget.pickerHeight
+                                    : widget.pickerMaxHeight,
+                                onHeightChanged: (height) {
+                                  if (!attachmentKeyboard) {
+                                    widget.onPickerHeightChanged(height);
+                                  }
+                                },
+                                onClose: () {
+                                  if (pendingImages.selected.isNotEmpty) {
+                                    showKeyboard();
+                                  } else {
+                                    widget.onPanelModeChanged(
+                                      InputPanelMode.none,
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                            _ => const SizedBox.shrink(),
+                          },
                   ),
                 ),
               ),
@@ -984,6 +981,72 @@ class MessageInputState extends ConsumerState<MessageInput> {
           input,
         ],
       ),
+    );
+  }
+}
+
+/// Reuses the full-size picker while only its visible viewport follows a drag.
+class _ComposerPickerViewport extends StatelessWidget {
+  const _ComposerPickerViewport({
+    required this.extent,
+    required this.baseHeight,
+    required this.height,
+    required this.dynamicHeight,
+    required this.animate,
+    required this.contentHeight,
+    required this.child,
+  });
+
+  final ValueListenable<({double height, bool resizing})>? extent;
+  final double baseHeight;
+  final double height;
+  final bool dynamicHeight;
+  final bool animate;
+  final double contentHeight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget viewport(double height, bool resizing, Widget child) =>
+        AnimatedContainer(
+          duration: animate && !resizing
+              ? const Duration(milliseconds: 180)
+              : Duration.zero,
+          curve: Curves.easeOutCubic,
+          width: double.infinity,
+          height: height,
+          child: child,
+        );
+    Widget clipped(double fullHeight, Widget child) => ClipRect(
+      child: OverflowBox(
+        alignment: Alignment.topCenter,
+        minHeight: fullHeight,
+        maxHeight: fullHeight,
+        child: child,
+      ),
+    );
+    final keyboardHeight = MediaQuery.viewInsetsOf(context).bottom;
+    // Keep the same AnimatedContainer element when entering/leaving a picker.
+    // Switching between a direct child and a listenable builder discards its
+    // animation state and makes open/close jump straight to the target height.
+    return AnimatedBuilder(
+      animation: extent ?? kAlwaysDismissedAnimation,
+      child: child,
+      builder: (context, child) {
+        if (extent == null || !dynamicHeight) {
+          return viewport(height, false, clipped(contentHeight, child!));
+        }
+        final value = extent!.value;
+        final fullHeight = value.height > baseHeight
+            ? value.height
+            : baseHeight;
+        final visibleHeight = fullHeight - keyboardHeight;
+        return viewport(
+          visibleHeight > 0 ? visibleHeight : 0,
+          value.resizing,
+          clipped(fullHeight, child!),
+        );
+      },
     );
   }
 }

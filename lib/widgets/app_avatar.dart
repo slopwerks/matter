@@ -15,6 +15,7 @@ import '../providers/chat_provider.dart';
 import '../providers/connection_provider.dart';
 import '../theme/neu_colors.dart';
 import 'image_pacing.dart';
+import 'image_loading_indicator.dart';
 
 class AppAvatar extends ConsumerStatefulWidget {
   final double size;
@@ -244,7 +245,6 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
   ui.Image? _lastReadyImage;
   Object? _cachedImageSignature;
   Widget? _cachedImageWidget;
-
   ImageProvider _effectiveImageProvider(ImageProvider provider) =>
       ResizeImage.resizeIfNeeded(
         widget.cacheWidth,
@@ -342,6 +342,12 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
     if (budget == null || budget.isDisposed || _paintAllowed) return true;
     if (!_paintRequested) {
       _paintRequested = true;
+      logMediaCacheTrace(
+        url: widget.url,
+        stage: 'paint_queued',
+        width: widget.cacheWidth,
+        height: widget.cacheHeight,
+      );
       final request = _paintRequest;
       budget.request(
         isValid: () => mounted && !_paintAllowed && _paintRequest == request,
@@ -349,6 +355,12 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
             mounted && _paintRequest == request && _isVisibleInViewport(),
         onGrant: () {
           if (!mounted || _paintRequest != request) return;
+          logMediaCacheTrace(
+            url: widget.url,
+            stage: 'paint_granted',
+            width: widget.cacheWidth,
+            height: widget.cacheHeight,
+          );
           setState(() => _paintAllowed = true);
         },
       );
@@ -376,10 +388,9 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
   }
 
   Widget _loadingIndicator(BuildContext context) => Center(
-    child: CircularProgressIndicator(
-      color: context.neu.accent,
-      strokeWidth: 1.5,
-    ),
+    child: widget.paintBudget == null
+        ? CircularProgressIndicator(color: context.neu.accent, strokeWidth: 1.5)
+        : ImageLoadingIndicator(color: context.neu.accent),
   );
 
   @override
@@ -487,6 +498,9 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
       headers: widget.token == null || !isMatrixMedia
           ? null
           : {'Authorization': 'Bearer ${widget.token}'},
+      // The managed cache serializes thumbnail generation and persists it.
+      // This also covers servers without thumbnails and animated resources
+      // (which the cache leaves intact instead of flattening).
       maxWidth: widget.cacheWidth,
       maxHeight: widget.cacheHeight,
     );
@@ -515,6 +529,15 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
           _failed = false;
           if (!_successNotified) {
             _successNotified = true;
+            if (widget.cacheWidth != null || widget.cacheHeight != null) {
+              logMediaCacheTrace(
+                url: widget.url,
+                stage: 'first_frame',
+                elapsedMs: _loadWatch.elapsedMilliseconds,
+                width: widget.cacheWidth,
+                height: widget.cacheHeight,
+              );
+            }
             if (widget.useOldImageOnUrlChange && widget.paintBudget == null) {
               _rememberFrame(networkProvider, generation);
             }
@@ -542,6 +565,8 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
             });
           }
         }
+        // A decoded memory hit needs no loading handoff or extra rebuild.
+        if (synchronous) _paintAllowed = true;
         if (!_mayPaint()) {
           return widget.loadingPlaceholder ?? const SizedBox.expand();
         }

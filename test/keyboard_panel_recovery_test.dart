@@ -6,7 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matter/pages/chat/chat_detail_page.dart';
 import 'package:matter/pages/chat/composer/composer_text_field.dart';
+import 'package:matter/pages/chat/message_input.dart';
+import 'package:matter/pages/chat/message_group.dart';
+import 'package:matter/pages/chat/composer_picker_panel.dart';
+import 'package:matter/pages/chat/attachment_media_gallery.dart';
 import 'package:matter/providers/auth_provider.dart';
+import 'package:matter/providers/chat_provider.dart' show stickerPacksProvider;
 import 'package:matter/src/rust/api/matrix.dart' as rust;
 import 'package:matter/src/rust/api/matrix/unread.dart' as unread;
 import 'package:matter/src/rust/frb_generated.dart';
@@ -205,7 +210,23 @@ _pumpChatDetail(
   var keyboardInset = 0.0;
   late StateSetter updateHost;
 
-  final container = ProviderContainer();
+  final container = ProviderContainer(
+    overrides: [
+      stickerPacksProvider(_roomId).overrideWith(
+        (_) async => const [
+          rust.StickerPack(
+            id: 'test',
+            roomId: _roomId,
+            stateKey: 'test',
+            collected: true,
+            title: 'Test pack',
+            source: 'room',
+            stickers: [],
+          ),
+        ],
+      ),
+    ],
+  );
   container.read(isLoggedInProvider.notifier).value = true;
   container.read(sessionReadyProvider.notifier).value = true;
   container.read(currentUserProvider.notifier).value = const CurrentUser(
@@ -288,6 +309,203 @@ void main() {
     api.messages = [_textMessage(r'$m1')];
     SharedPreferences.setMockInitialValues({});
   });
+
+  for (final material in [false, true]) {
+    for (final mode in [InputPanelMode.attachment, InputPanelMode.emoji]) {
+      testWidgets(
+        'picker open and close keep intermediate animation frames ($material, $mode)',
+        (tester) async {
+          await _pumpChatDetail(tester, api, material: material);
+          final host = tester.widget<MessageInput>(find.byType(MessageInput));
+          final closedY = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+          host.onPanelModeChanged(mode);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 60));
+          final openingY = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+          expect(
+            openingY,
+            greaterThan(closedY - host.pickerBaseHeight + 1),
+            reason: 'opening must not jump straight to full height',
+          );
+          expect(openingY, lessThan(closedY - 1));
+          await tester.pumpAndSettle();
+          final openedY = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+          host.onPanelModeChanged(InputPanelMode.none);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 60));
+          final closingY = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+          expect(closingY, greaterThan(openedY + 1));
+          expect(
+            closingY,
+            lessThan(closedY - 1),
+            reason: 'closing must not jump straight to zero height',
+          );
+          await tester.pumpAndSettle();
+          expect(
+            tester.getTopLeft(find.byType(ComposerTextField)).dy,
+            closeTo(closedY, 1),
+          );
+        },
+      );
+    }
+    for (final mode in [InputPanelMode.attachment, InputPanelMode.emoji]) {
+      testWidgets(
+        'picker height ticks reuse chat and panel widgets (material=$material, mode=$mode)',
+        (tester) async {
+          api.messages = List.generate(
+            30,
+            (index) => _textMessage('perf-$index'),
+          );
+          await _pumpChatDetail(tester, api, material: material);
+          final host = tester.widget<MessageInput>(find.byType(MessageInput));
+          host.onPanelModeChanged(mode);
+          await tester.pumpAndSettle();
+          final panelFinder = mode == InputPanelMode.attachment
+              ? find.byKey(ValueKey('attachment_picker_${_userId}_$_roomId'))
+              : find.byType(ComposerPickerPanel);
+          if (mode == InputPanelMode.emoji) {
+            tester
+                .widget<ComposerPickerPanel>(panelFinder)
+                .onTabChanged(ComposerPickerTab.sticker);
+            await tester.pumpAndSettle();
+          }
+          final panel = tester.widget(panelFinder);
+          final input = tester.widget<MessageInput>(find.byType(MessageInput));
+          final before = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+          final rowsBefore = {
+            for (final row in tester.widgetList<MessageGroupWidget>(
+              find.byType(MessageGroupWidget),
+            ))
+              row.key: row,
+          };
+          for (var tick = 1; tick <= 12; tick++) {
+            input.onPickerHeightChanged(input.pickerBaseHeight + tick * 8);
+            await tester.pump(const Duration(microseconds: 8333));
+          }
+          final after = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+          var retainedRows = 0;
+          for (final row in tester.widgetList<MessageGroupWidget>(
+            find.byType(MessageGroupWidget),
+          )) {
+            if (rowsBefore.containsKey(row.key)) {
+              retainedRows++;
+              expect(
+                identical(row, rowsBefore[row.key]),
+                isTrue,
+                reason: "height-only animation must not rebuild visible message rows",
+              );
+            }
+          }
+          expect(retainedRows, greaterThan(0));
+
+          expect(
+            identical(
+              tester.widget<MessageInput>(find.byType(MessageInput)),
+              input,
+            ),
+            isTrue,
+            reason: '120Hz sheet ticks must not rebuild the chat/provider host',
+          );
+          expect(
+            identical(tester.widget(panelFinder), panel),
+            isTrue,
+            reason: 'height-only updates must reuse the expensive panel child',
+          );
+          expect(before - after, closeTo(96, 1));
+          await tester.pumpAndSettle();
+          expect(
+            identical(
+              tester.widget<MessageInput>(find.byType(MessageInput)),
+              input,
+            ),
+            isTrue,
+          );
+          input.onPickerHeightChanged(input.pickerBaseHeight);
+          await tester.pump();
+          expect(
+            tester.getTopLeft(find.byType(ComposerTextField)).dy,
+            closeTo(before, 1),
+          );
+          final galleryFinder = find.byType(AttachmentMediaFallback);
+          final gallery = mode == InputPanelMode.attachment
+              ? tester.widget(galleryFinder)
+              : null;
+          final sheet = tester.widget<DraggableScrollableSheet>(
+            find.descendant(
+              of: panelFinder,
+              matching: find.byType(DraggableScrollableSheet),
+            ),
+          );
+          sheet.controller!.jumpTo(0.9);
+          await tester.pump();
+          expect(
+            tester.getSize(panelFinder).height,
+            closeTo(input.pickerMaxHeight * 0.9, 1),
+            reason: "picker content height must follow the expanded viewport",
+          );
+          if (gallery != null) {
+            expect(
+              identical(tester.widget(galleryFinder), gallery),
+              isTrue,
+              reason: "gallery content must not rebuild on sheet extent notifications",
+            );
+          }
+          expect(
+            tester.getTopLeft(find.byType(ComposerTextField)).dy,
+            closeTo(
+              before - (input.pickerMaxHeight * 0.9 - input.pickerBaseHeight),
+              1,
+            ),
+          );
+          expect(
+            identical(
+              tester.widget<MessageInput>(find.byType(MessageInput)),
+              input,
+            ),
+            isTrue,
+          );
+          final collapse = sheet.controller!.animateTo(
+            sheet.minChildSize,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+          );
+          await tester.pump();
+          var lastY = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+          for (var frame = 0; frame < 24; frame++) {
+            await tester.pump(const Duration(microseconds: 8333));
+            final contentHeight = tester.getSize(panelFinder).height;
+            expect(
+              contentHeight,
+              closeTo(sheet.controller!.pixels, 1),
+              reason: "content and sheet must stay aligned throughout collapse",
+            );
+            final y = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+            expect(
+              y,
+              greaterThanOrEqualTo(lastY - 0.5),
+              reason: "collapsing must not reverse into expansion",
+            );
+            lastY = y;
+          }
+          await collapse;
+          await tester.pumpAndSettle();
+          expect(
+            tester.getSize(panelFinder).height,
+            closeTo(input.pickerBaseHeight, 1),
+          );
+          expect(
+            tester.getTopLeft(find.byType(ComposerTextField)).dy,
+            closeTo(before, 1),
+            reason:
+                "settling after collapse must not expand the viewport again",
+          );
+          input.onPanelModeChanged(InputPanelMode.none);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 
   testWidgets(
     're-tapping composer after closing keyboard mid-inset does not flash-cancel IME',

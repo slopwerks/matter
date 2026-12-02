@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 
 import '../../../theme/neu_colors.dart';
 import '../../../widgets/app_avatar.dart';
+import 'timeline_inset_scope.dart';
 
 class TimelineStickyAvatarGroup extends StatefulWidget {
   final bool showAvatar;
@@ -134,6 +135,7 @@ class _StickyGroupAvatar extends SingleChildRenderObjectWidget {
       scrollViewportKey: scrollViewportKey,
       avatarSize: avatarSize,
       bottomInset: bottomInset,
+      inset: TimelineInsetScope.maybeOf(context),
       swipeOffset: swipeOffset,
       lastExternalReactionsKey: lastExternalReactionsKey,
     );
@@ -149,6 +151,7 @@ class _StickyGroupAvatar extends SingleChildRenderObjectWidget {
       ..scrollViewportKey = scrollViewportKey
       ..avatarSize = avatarSize
       ..bottomInset = bottomInset
+      ..inset = TimelineInsetScope.maybeOf(context)
       ..swipeOffset = swipeOffset
       ..lastExternalReactionsKey = lastExternalReactionsKey;
     if (lastExternalReactionsKey != null) {
@@ -162,6 +165,7 @@ class _RenderStickyGroupAvatar extends RenderProxyBox {
   GlobalKey? scrollViewportKey;
   double _avatarSize;
   double _bottomInset;
+  ValueNotifier<double>? _inset;
   ValueNotifier<double> _swipeOffset;
   GlobalKey? _lastExternalReactionsKey;
 
@@ -170,6 +174,7 @@ class _RenderStickyGroupAvatar extends RenderProxyBox {
     required this.scrollViewportKey,
     required this._avatarSize,
     required this._bottomInset,
+    this._inset,
     required this._swipeOffset,
     required this._lastExternalReactionsKey,
   });
@@ -194,7 +199,17 @@ class _RenderStickyGroupAvatar extends RenderProxyBox {
     markNeedsLayout();
   }
 
-  double get bottomInset => _bottomInset;
+  double get bottomInset => _inset?.value ?? _bottomInset;
+
+  set inset(ValueNotifier<double>? value) {
+    if (identical(value, _inset)) return;
+    if (attached) {
+      _inset?.removeListener(markNeedsPaint);
+      value?.addListener(markNeedsPaint);
+    }
+    _inset = value;
+    markNeedsPaint();
+  }
 
   set bottomInset(double value) {
     if (value == _bottomInset) return;
@@ -227,12 +242,14 @@ class _RenderStickyGroupAvatar extends RenderProxyBox {
     super.attach(owner);
     _scrollController?.addListener(markNeedsPaint);
     _swipeOffset.addListener(markNeedsPaint);
+    _inset?.addListener(markNeedsPaint);
   }
 
   @override
   void detach() {
     _scrollController?.removeListener(markNeedsPaint);
     _swipeOffset.removeListener(markNeedsPaint);
+    _inset?.removeListener(markNeedsPaint);
     super.detach();
   }
 
@@ -294,7 +311,7 @@ class _RenderStickyGroupAvatar extends RenderProxyBox {
     }
 
     final slotTop = localToGlobal(Offset.zero, ancestor: viewportBox).dy;
-    final stickyTop = viewportBox.size.height - _bottomInset - _avatarSize;
+    final stickyTop = viewportBox.size.height - bottomInset - _avatarSize;
     return (stickyTop - slotTop).clamp(0.0, maxTop);
   }
 

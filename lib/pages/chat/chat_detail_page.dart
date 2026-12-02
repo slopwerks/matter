@@ -62,6 +62,7 @@ import 'room_state_edit_tracker.dart';
 import 'search_page.dart';
 import 'send_flight.dart';
 import 'timeline/timeline_clustering.dart' show clusterTimelineMessages;
+import 'timeline/timeline_inset_scope.dart';
 import 'timeline/timeline_plus_one.dart' show plusOneEligibleIds;
 import 'unread_messages_banner.dart';
 import 'unread_navigation.dart';
@@ -260,8 +261,10 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   double _panelBaselineHeight = 0;
   double _transitionPickerBaselineHeight = 0;
   double _lastTransitionKeyboardHeight = 0;
-  double _expandedPickerHeight = 0;
-  bool _isPickerResizing = false;
+  final _pickerExtent = ValueNotifier((height: 0.0, resizing: false));
+  final _timelineBottomInset = ValueNotifier(0.0);
+  double get _expandedPickerHeight => _pickerExtent.value.height;
+  bool get _isPickerResizing => _pickerExtent.value.resizing;
   Timer? _pickerResizeTimer;
   Timer? _keyboardTransitionSettleTimer;
   Timer? _sentNoticeTimer;
@@ -392,7 +395,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
         _attachmentInputFocused = false;
       }
       if (!opensPicker || (pickerIsOpen && _inputPanelMode != mode)) {
-        _expandedPickerHeight = 0;
+        _pickerExtent.value = (height: 0.0, resizing: false);
       }
       _inputPanelMode = mode;
     });
@@ -1453,6 +1456,8 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     });
     _setSubscriptionsDesired(false);
     _pickerResizeTimer?.cancel();
+    _pickerExtent.dispose();
+    _timelineBottomInset.dispose();
     _keyboardTransitionSettleTimer?.cancel();
     _sentNoticeTimer?.cancel();
     _forwardNoticeTimer?.cancel();
@@ -2987,14 +2992,11 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     final nextHeight = math.max(baseHeight, height);
     if ((_expandedPickerHeight - nextHeight).abs() >= 0.5 ||
         !_isPickerResizing) {
-      setState(() {
-        _isPickerResizing = true;
-        _expandedPickerHeight = nextHeight;
-      });
+      _pickerExtent.value = (height: nextHeight, resizing: true);
     }
     _pickerResizeTimer = Timer(const Duration(milliseconds: 80), () {
       if (mounted && _isPickerResizing) {
-        setState(() => _isPickerResizing = false);
+        _pickerExtent.value = (height: _expandedPickerHeight, resizing: false);
       }
     });
   }
@@ -3314,8 +3316,17 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     final panelReservedHeight = keepsStablePicker
         ? math.max(pickerFullHeight, keyboardHeight + pickerHeight)
         : (_inputPanelMode == InputPanelMode.keyboard ? keyboardHeight : 0.0);
-    final messageBottomPadding = inputChromeHeight + panelReservedHeight;
-    final animatePanelChange = !keyboardVisible && !_isPickerResizing;
+    double messageBottomPaddingFor(double expandedHeight) {
+      if (!keepsStablePicker) return inputChromeHeight + panelReservedHeight;
+      final fullHeight = math.max(pickerBaseHeight, expandedHeight);
+      final visibleHeight = math.max(
+        attachmentKeyboard ? attachmentCaptionClearance : 0.0,
+        fullHeight - keyboardHeight,
+      );
+      return inputChromeHeight +
+          math.max(fullHeight, keyboardHeight + visibleHeight);
+    }
+
     final pinnedStackHeight =
         (kPinnedMessageRowHeight + _noticeGap) * _pinnedStackVisibleCount;
     _unreadTopInset = headerInset + pinnedStackHeight + audioHeight;
@@ -3530,188 +3541,204 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                           in membersAsync.asData?.value ?? const <Contact>[])
                         member.id: member,
                     };
+                    final rows = <int, Widget>{};
+                    Widget rowAt(int index) => rows.putIfAbsent(
+                      index,
+                      () => _buildTimelineEntry(
+                        timelineEntries[index],
+                        avatarMap,
+                        membersById,
+                        messageIndex,
+                        _timelineBottomInset.value,
+                        _plusOneIds,
+                      ),
+                    );
                     final timeline = MaxContentWidth(
                       maxWidth: context.isMaterial ? 720 : double.infinity,
                       usePaneSize: context.isMaterial,
-                      child: TweenAnimationBuilder<double>(
-                        tween: Tween<double>(end: messageBottomPadding),
-                        duration: animatePanelChange
-                            ? const Duration(milliseconds: 180)
-                            : Duration.zero,
-                        curve: Curves.easeOutCubic,
-                        builder: (context, animatedBottomPadding, _) {
-                          return LayoutBuilder(
-                            builder: (context, constraints) {
-                              final reserve = 8 + animatedBottomPadding;
-                              final anchor =
-                                  pivot == null || constraints.maxHeight <= 0
-                                  ? 0.0
-                                  : (reserve / constraints.maxHeight).clamp(
-                                      0.0,
-                                      1.0,
-                                    );
-                              return NotificationListener<
-                                ScrollMetricsNotification
-                              >(
-                                onNotification:
-                                    _handleScrollMetricsNotification,
-                                child: NotificationListener<ScrollNotification>(
-                                  onNotification: _handleScrollNotification,
-                                  child: CustomScrollView(
-                                    key: _scrollViewportKey,
-                                    reverse: true,
-                                    controller: _scrollController,
-                                    // Pages newer than the pivot grow below this
-                                    // origin, without changing the reading offset.
-                                    center: pivot == null
-                                        ? null
-                                        : _timelineCenterKey,
-                                    // In reverse layout, move the reading origin up
-                                    // with the real composer/keyboard reservation.
-                                    anchor: anchor,
-                                    slivers: [
-                                      SliverPadding(
-                                        padding: EdgeInsets.only(
-                                          bottom: 8 + animatedBottomPadding,
-                                        ),
-                                      ),
-                                      if (_focusedBrowsing && _isLoadingNewer)
-                                        const SliverToBoxAdapter(
-                                          child: Padding(
-                                            padding: EdgeInsets.all(12),
-                                            child: Center(
-                                              child: SizedBox.square(
-                                                dimension: 20,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      strokeWidth: 2,
+                      child: TimelineInsetScope(
+                        inset: _timelineBottomInset,
+                        child: ValueListenableBuilder(
+                          valueListenable: _pickerExtent,
+                          builder: (context, extent, _) => TweenAnimationBuilder<double>(
+                            tween: Tween<double>(
+                              end: messageBottomPaddingFor(extent.height),
+                            ),
+                            duration: !keyboardVisible && !extent.resizing
+                                ? const Duration(milliseconds: 180)
+                                : Duration.zero,
+                            curve: Curves.easeOutCubic,
+                            builder: (context, animatedBottomPadding, _) {
+                              return LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final reserve = 8 + animatedBottomPadding;
+                                  _timelineBottomInset.value = reserve;
+                                  final anchor =
+                                      pivot == null ||
+                                          constraints.maxHeight <= 0
+                                      ? 0.0
+                                      : (reserve / constraints.maxHeight).clamp(
+                                          0.0,
+                                          1.0,
+                                        );
+                                  return NotificationListener<
+                                    ScrollMetricsNotification
+                                  >(
+                                    onNotification:
+                                        _handleScrollMetricsNotification,
+                                    child: NotificationListener<ScrollNotification>(
+                                      onNotification: _handleScrollNotification,
+                                      child: CustomScrollView(
+                                        key: _scrollViewportKey,
+                                        reverse: true,
+                                        controller: _scrollController,
+                                        // Pages newer than the pivot grow below this
+                                        // origin, without changing the reading offset.
+                                        center: pivot == null
+                                            ? null
+                                            : _timelineCenterKey,
+                                        // In reverse layout, move the reading origin up
+                                        // with the real composer/keyboard reservation.
+                                        anchor: anchor,
+                                        slivers: [
+                                          SliverPadding(
+                                            padding: EdgeInsets.only(
+                                              bottom: 8 + animatedBottomPadding,
+                                            ),
+                                          ),
+                                          if (_focusedBrowsing &&
+                                              _isLoadingNewer)
+                                            const SliverToBoxAdapter(
+                                              child: Padding(
+                                                padding: EdgeInsets.all(12),
+                                                child: Center(
+                                                  child: SizedBox.square(
+                                                    dimension: 20,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          if (_focusedBrowsing &&
+                                              !_isLoadingNewer &&
+                                              _hasMoreNewerMessages)
+                                            SliverToBoxAdapter(
+                                              child: Center(
+                                                child: TextButton.icon(
+                                                  key: const ValueKey(
+                                                    'newer-history-retry',
+                                                  ),
+                                                  onPressed:
+                                                      _retryNewerMessages,
+                                                  icon: const Icon(
+                                                    Icons.refresh_rounded,
+                                                    size: 16,
+                                                  ),
+                                                  label: Text(
+                                                    _newerLoadBlockedByError
+                                                        ? '重试加载更新消息'
+                                                        : '加载更新消息',
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          if (pivot != null)
+                                            SliverList(
+                                              delegate: SliverChildBuilderDelegate(
+                                                (context, index) => rowAt(
+                                                  pivotIndex - 1 - index,
+                                                ),
+                                                childCount: pivotIndex,
+                                                findChildIndexCallback: (key) {
+                                                  final index =
+                                                      _findTimelineEntryIndex(
+                                                        key,
+                                                      );
+                                                  return index == null ||
+                                                          index >= pivotIndex
+                                                      ? null
+                                                      : pivotIndex - 1 - index;
+                                                },
+                                              ),
+                                            ),
+                                          SliverList(
+                                            key: _timelineCenterKey,
+                                            delegate: SliverChildBuilderDelegate(
+                                              (context, index) =>
+                                                  rowAt(pivotIndex + index),
+                                              childCount:
+                                                  timelineEntries.length -
+                                                  pivotIndex,
+                                              findChildIndexCallback: (key) {
+                                                final index =
+                                                    _findTimelineEntryIndex(
+                                                      key,
+                                                    );
+                                                return index == null ||
+                                                        index < pivotIndex
+                                                    ? null
+                                                    : index - pivotIndex;
+                                              },
+                                            ),
+                                          ),
+                                          if (_automaticOlderLoadBlocked &&
+                                              _hasMoreMessages)
+                                            if (timelineEntries.isEmpty)
+                                              SliverFillRemaining(
+                                                hasScrollBody: false,
+                                                child: Center(
+                                                  child: TextButton.icon(
+                                                    onPressed:
+                                                        _retryOlderMessages,
+                                                    icon: const Icon(
+                                                      Icons.refresh_rounded,
                                                     ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      if (_focusedBrowsing &&
-                                          !_isLoadingNewer &&
-                                          _hasMoreNewerMessages)
-                                        SliverToBoxAdapter(
-                                          child: Center(
-                                            child: TextButton.icon(
-                                              key: const ValueKey(
-                                                'newer-history-retry',
-                                              ),
-                                              onPressed: _retryNewerMessages,
-                                              icon: const Icon(
-                                                Icons.refresh_rounded,
-                                                size: 16,
-                                              ),
-                                              label: Text(
-                                                _newerLoadBlockedByError
-                                                    ? '重试加载更新消息'
-                                                    : '加载更新消息',
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      if (pivot != null)
-                                        SliverList(
-                                          delegate: SliverChildBuilderDelegate(
-                                            (context, index) =>
-                                                _buildTimelineEntry(
-                                                  timelineEntries[pivotIndex -
-                                                      1 -
-                                                      index],
-                                                  avatarMap,
-                                                  membersById,
-                                                  messageIndex,
-                                                  8 + animatedBottomPadding,
-                                                  _plusOneIds,
+                                                    label: const Text(
+                                                      '重试加载更早消息',
+                                                    ),
+                                                  ),
                                                 ),
-                                            childCount: pivotIndex,
-                                            findChildIndexCallback: (key) {
-                                              final index =
-                                                  _findTimelineEntryIndex(key);
-                                              return index == null ||
-                                                      index >= pivotIndex
-                                                  ? null
-                                                  : pivotIndex - 1 - index;
-                                            },
-                                          ),
-                                        ),
-                                      SliverList(
-                                        key: _timelineCenterKey,
-                                        delegate: SliverChildBuilderDelegate(
-                                          (context, index) =>
-                                              _buildTimelineEntry(
-                                                timelineEntries[pivotIndex +
-                                                    index],
-                                                avatarMap,
-                                                membersById,
-                                                messageIndex,
-                                                8 + animatedBottomPadding,
-                                                _plusOneIds,
+                                              )
+                                            else
+                                              SliverToBoxAdapter(
+                                                child: Center(
+                                                  child: TextButton.icon(
+                                                    onPressed:
+                                                        _retryOlderMessages,
+                                                    icon: const Icon(
+                                                      Icons.refresh_rounded,
+                                                      size: 16,
+                                                    ),
+                                                    label: const Text('加载更早消息'),
+                                                  ),
+                                                ),
                                               ),
-                                          childCount:
-                                              timelineEntries.length -
-                                              pivotIndex,
-                                          findChildIndexCallback: (key) {
-                                            final index =
-                                                _findTimelineEntryIndex(key);
-                                            return index == null ||
-                                                    index < pivotIndex
-                                                ? null
-                                                : index - pivotIndex;
-                                          },
-                                        ),
+                                          SliverPadding(
+                                            padding: EdgeInsets.only(
+                                              // The timeline runs under the floating
+                                              // header and the pinned stack; keep the
+                                              // oldest end clear of both layers.
+                                              top:
+                                                  headerInset +
+                                                  pinnedStackHeight +
+                                                  audioHeight +
+                                                  unreadHeight +
+                                                  4,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      if (_automaticOlderLoadBlocked &&
-                                          _hasMoreMessages)
-                                        if (timelineEntries.isEmpty)
-                                          SliverFillRemaining(
-                                            hasScrollBody: false,
-                                            child: Center(
-                                              child: TextButton.icon(
-                                                onPressed: _retryOlderMessages,
-                                                icon: const Icon(
-                                                  Icons.refresh_rounded,
-                                                ),
-                                                label: const Text('重试加载更早消息'),
-                                              ),
-                                            ),
-                                          )
-                                        else
-                                          SliverToBoxAdapter(
-                                            child: Center(
-                                              child: TextButton.icon(
-                                                onPressed: _retryOlderMessages,
-                                                icon: const Icon(
-                                                  Icons.refresh_rounded,
-                                                  size: 16,
-                                                ),
-                                                label: const Text('加载更早消息'),
-                                              ),
-                                            ),
-                                          ),
-                                      SliverPadding(
-                                        padding: EdgeInsets.only(
-                                          // The timeline runs under the floating
-                                          // header and the pinned stack; keep the
-                                          // oldest end clear of both layers.
-                                          top:
-                                              headerInset +
-                                              pinnedStackHeight +
-                                              audioHeight +
-                                              unreadHeight +
-                                              4,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                                    ),
+                                  );
+                                },
                               );
                             },
-                          );
-                        },
-                        child: const SizedBox.shrink(),
+                            child: const SizedBox.shrink(),
+                          ),
+                        ),
                       ),
                     );
                     if (!_initialMessageJumpPending) return timeline;
@@ -3817,13 +3844,17 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                       audioHeight +
                       unreadHeight,
                 ),
-              AnimatedPositioned(
-                right: 16,
-                bottom: messageBottomPadding + 12,
-                duration: animatePanelChange
-                    ? const Duration(milliseconds: 180)
-                    : Duration.zero,
-                curve: Curves.easeOutCubic,
+              ValueListenableBuilder(
+                valueListenable: _pickerExtent,
+                builder: (context, extent, child) => AnimatedPositioned(
+                  right: 16,
+                  bottom: messageBottomPaddingFor(extent.height) + 12,
+                  duration: !keyboardVisible && !extent.resizing
+                      ? const Duration(milliseconds: 180)
+                      : Duration.zero,
+                  curve: Curves.easeOutCubic,
+                  child: child!,
+                ),
                 child: LatestMessageControl(
                   unreadControl: showUnreadPill
                       ? ConstrainedBox(
@@ -3879,11 +3910,14 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                 ),
               ),
               if (_forwardNoticeRoom case final room?)
-                ForwardSuccessNoticeOverlay(
-                  key: const ValueKey('forward-success-position'),
-                  bottomInset: messageBottomPadding,
-                  roomName: room.name,
-                  onRoomTap: _openForwardNoticeRoom,
+                ValueListenableBuilder(
+                  valueListenable: _pickerExtent,
+                  builder: (context, extent, _) => ForwardSuccessNoticeOverlay(
+                    key: const ValueKey('forward-success-position'),
+                    bottomInset: messageBottomPaddingFor(extent.height),
+                    roomName: room.name,
+                    onRoomTap: _openForwardNoticeRoom,
+                  ),
                 ),
               AnimatedPositioned(
                 left: 0,
@@ -3919,10 +3953,12 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                         totalMembers: totalMembers,
                         panelMode: _inputPanelMode,
                         pickerHeight: pickerHeight,
+                        pickerExtent: _pickerExtent,
                         pickerFullHeight: pickerFullHeight,
                         pickerBaseHeight: pickerBaseHeight,
                         pickerMaxHeight: pickerMaxHeight,
-                        animatePickerHeight: animatePanelChange,
+                        animatePickerHeight:
+                            !keyboardVisible && !_isPickerResizing,
                         onPanelModeChanged: _setInputPanelMode,
                         onAttachmentInputFocusChanged: (focused) {
                           if (!mounted || _attachmentInputFocused == focused) {
