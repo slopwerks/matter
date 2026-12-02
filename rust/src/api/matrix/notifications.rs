@@ -182,6 +182,89 @@ async fn account_client(user_id: &str) -> Result<ClientLease, String> {
     })
 }
 
+/// Resolve a notification event to a visible message, or open only the room
+/// when the event has no standalone timeline item and its target is unavailable.
+#[frb]
+pub async fn get_notification_message_id(
+    account_user_id: String,
+    room_id: String,
+    event_id: String,
+) -> Result<Option<String>, String> {
+    let client = account_client(&account_user_id).await?;
+    let room = super::get_room_by_id(&client, &room_id)?;
+    let event_id = matrix_sdk::ruma::EventId::parse(event_id)
+        .map_err(|error| api_err("notifications", format!("无效的通知事件 ID: {error}")))?;
+    run_bounded(async move {
+        let event = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            room.load_or_fetch_event(
+                &event_id,
+                Some(matrix_sdk::config::RequestConfig::new().retry_limit(0)),
+            ),
+        )
+        .await;
+        let raw = match event {
+            Ok(Ok(event)) => event.raw().deserialize().ok(),
+            _ => None,
+        };
+        let Some(raw) = raw else {
+            log::warn!(
+                "Notification event resolution unavailable; keeping original message target"
+            );
+            return Ok(Some(event_id.to_string()));
+        };
+        let rules = room.clone_info().room_version_rules_or_default();
+        Ok(notification_message_id(raw, &event_id, &rules))
+    })
+    .await
+}
+
+fn notification_message_id(
+    event: matrix_sdk::ruma::events::AnySyncTimelineEvent,
+    event_id: &matrix_sdk::ruma::EventId,
+    rules: &matrix_sdk::ruma::room_version_rules::RoomVersionRules,
+) -> Option<String> {
+    use matrix_sdk::ruma::events::{
+        poll::unstable_start::UnstablePollStartEventContent, room::message::Relation,
+        AnySyncMessageLikeEvent, AnySyncTimelineEvent,
+    };
+
+    let related = match &event {
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Reaction(reaction)) => reaction
+            .as_original()
+            .map(|original| &original.content.relates_to.event_id),
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(message)) => message
+            .as_original()
+            .and_then(|original| match &original.content.relates_to {
+                Some(Relation::Replacement(replacement)) => Some(&replacement.event_id),
+                _ => None,
+            }),
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollResponse(
+            response,
+        )) => response
+            .as_original()
+            .map(|original| &original.content.relates_to.event_id),
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollEnd(end)) => end
+            .as_original()
+            .map(|original| &original.content.relates_to.event_id),
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollStart(start)) => {
+            start
+                .as_original()
+                .and_then(|original| match &original.content {
+                    UnstablePollStartEventContent::Replacement(replacement) => {
+                        Some(&replacement.relates_to.event_id)
+                    }
+                    _ => None,
+                })
+        }
+        _ => None,
+    };
+    if let Some(related) = related {
+        return Some(related.to_string());
+    }
+    matrix_sdk_ui::timeline::default_event_filter(&event, rules).then(|| event_id.to_string())
+}
+
 /// Read the server, including changes from other devices and writes not yet
 /// echoed by sync. Never present SDK fallback defaults as saved preferences.
 #[frb]
@@ -389,6 +472,123 @@ pub async fn set_notification_keyword(
 mod tests {
     use super::*;
     use matrix_sdk::ruma::{push::Tweak, user_id};
+
+    #[test]
+    fn notification_reactions_resolve_to_the_annotated_message() {
+        let event = serde_json::from_value(serde_json::json!({
+            "type": "m.reaction",
+            "event_id": "$reaction:example.org",
+            "sender": "@bob:example.org",
+            "origin_server_ts": 1,
+            "content": {
+                "m.relates_to": {
+                    "rel_type": "m.annotation",
+                    "event_id": "$message:example.org",
+                    "key": "👍"
+                }
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            notification_message_id(
+                event,
+                matrix_sdk::ruma::event_id!("$reaction:example.org"),
+                &matrix_sdk::ruma::room_version_rules::RoomVersionRules::V10,
+            ),
+            Some("$message:example.org".to_owned())
+        );
+    }
+
+    #[test]
+    fn notification_replies_keep_their_own_message_id() {
+        let event = serde_json::from_value(serde_json::json!({
+            "type": "m.room.message",
+            "event_id": "$reply:example.org",
+            "sender": "@bob:example.org",
+            "origin_server_ts": 1,
+            "content": {
+                "msgtype": "m.text",
+                "body": "reply",
+                "m.relates_to": {"m.in_reply_to": {"event_id": "$message:example.org"}}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            notification_message_id(
+                event,
+                matrix_sdk::ruma::event_id!("$reply:example.org"),
+                &matrix_sdk::ruma::room_version_rules::RoomVersionRules::V10,
+            ),
+            Some("$reply:example.org".to_owned())
+        );
+    }
+
+    #[test]
+    fn notification_hidden_relations_resolve_to_the_visible_message() {
+        for (event_type, content) in [
+            (
+                "m.room.message",
+                serde_json::json!({
+                    "msgtype": "m.text", "body": "* edited",
+                    "m.new_content": {"msgtype": "m.text", "body": "edited"},
+                    "m.relates_to": {"rel_type": "m.replace", "event_id": "$message:example.org"}
+                }),
+            ),
+            (
+                "org.matrix.msc3381.poll.response",
+                serde_json::json!({
+                    "org.matrix.msc3381.poll.response": {"answers": ["one"]},
+                    "m.relates_to": {"rel_type": "m.reference", "event_id": "$message:example.org"}
+                }),
+            ),
+            (
+                "org.matrix.msc3381.poll.end",
+                serde_json::json!({
+                    "org.matrix.msc3381.poll.end": {}, "org.matrix.msc1767.text": "ended",
+                    "m.relates_to": {"rel_type": "m.reference", "event_id": "$message:example.org"}
+                }),
+            ),
+        ] {
+            let event = serde_json::from_value(serde_json::json!({
+                "type": event_type, "content": content,
+                "event_id": "$notification:example.org", "sender": "@bob:example.org",
+                "origin_server_ts": 1
+            }))
+            .unwrap();
+            assert_eq!(
+                notification_message_id(
+                    event,
+                    matrix_sdk::ruma::event_id!("$notification:example.org"),
+                    &matrix_sdk::ruma::room_version_rules::RoomVersionRules::V10,
+                ),
+                Some("$message:example.org".to_owned()),
+                "{event_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn notification_redacted_reaction_opens_room_without_a_message_target() {
+        let event = serde_json::from_value(serde_json::json!({
+            "type": "m.reaction", "content": {},
+            "event_id": "$reaction:example.org", "sender": "@bob:example.org",
+            "origin_server_ts": 1,
+            "unsigned": {"redacted_because": {
+                "type": "m.room.redaction", "event_id": "$redaction:example.org",
+                "sender": "@bob:example.org", "origin_server_ts": 2,
+                "redacts": "$reaction:example.org", "content": {}
+            }}
+        }))
+        .unwrap();
+        assert_eq!(
+            notification_message_id(
+                event,
+                matrix_sdk::ruma::event_id!("$reaction:example.org"),
+                &matrix_sdk::ruma::room_version_rules::RoomVersionRules::V10,
+            ),
+            None
+        );
+    }
 
     #[test]
     fn defaults_distinguish_suppression_from_notification_actions() {
