@@ -147,6 +147,33 @@ materialTimelineAttachmentIconStyle(ThemeData theme, {required bool location}) {
   );
 }
 
+({
+  Color fill,
+  Color border,
+  Color foreground,
+  Color secondary,
+  Color accent,
+  Color progressTrack,
+})
+materialFileCardStyle(ThemeData theme, {required bool isMe}) {
+  final colors = theme.colorScheme;
+  return (
+    fill: isMe
+        ? Color.alphaBlend(
+            colors.primaryContainer.withValues(alpha: 0.28),
+            colors.surfaceContainerLow,
+          )
+        : colors.surfaceContainerLow,
+    border: isMe
+        ? colors.primary.withValues(alpha: 0.24)
+        : colors.outlineVariant.withValues(alpha: 0.45),
+    foreground: colors.onSurface,
+    secondary: colors.onSurfaceVariant,
+    accent: colors.primary,
+    progressTrack: colors.surfaceContainerHighest,
+  );
+}
+
 ({Color selection, Color badge, Color badgeText, Color placeholder})
 materialGalleryStyle(ThemeData theme) => (
   selection: theme.colorScheme.secondaryContainer,
