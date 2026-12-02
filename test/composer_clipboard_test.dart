@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -125,6 +126,29 @@ void main() {
     expect(files, hasLength(1));
     expect(files.single.mimeType, 'image/png');
     expect(files.single.name, endsWith('.png'));
+  });
+
+  test('keyboard images inserted back to back get distinct identities', () {
+    XFile insert(int byte) => insertedContentFiles(
+      KeyboardInsertedContent(
+        mimeType: 'image/png',
+        uri: 'content://com.keyboard/image/$byte',
+        data: Uint8List.fromList([byte]),
+      ),
+    ).single;
+
+    expect(insert(1).path, isNot(insert(2).path));
+  });
+
+  test('keyboard images with octet-stream still detect their type', () {
+    final files = insertedContentFiles(
+      KeyboardInsertedContent(
+        mimeType: 'application/octet-stream',
+        uri: 'content://com.keyboard/image/3',
+        data: Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+      ),
+    );
+    expect(files.single.mimeType, 'image/png');
   });
 
   test('keyboard text and dataless content stage nothing', () {

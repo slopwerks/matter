@@ -24,21 +24,34 @@ class ClipboardBridge(activity: Activity, messenger: BinaryMessenger) {
                 val clip = manager.primaryClip
                 val items = (0 until (clip?.itemCount ?: 0))
                     .mapNotNull { clip?.getItemAt(it) }
-                val hasExplicitUri = items.any { it.uri != null }
-                val sources = items.flatMap {
+                // Web links are text, not attachments: only local schemes can
+                // legitimately fail and therefore block the plain-text fallback.
+                val hasExplicitAttachment = items.any {
+                    val scheme = it.uri?.scheme?.lowercase()
+                    scheme == "content" || scheme == "file"
+                }
+                val direct = items.flatMap {
                     ClipboardSources.candidates(
                         it.uri?.toString(),
                         it.text?.toString(),
                         it.htmlText,
                     )
                 }.distinct()
-                if (sources.isEmpty()) {
+                // Guessed paths need disk checks, so they are resolved inside the
+                // executor: never block the UI thread on FUSE or StrictMode I/O.
+                val guessed = items.flatMap {
+                    ClipboardSources.inferredPaths(it.text?.toString(), it.htmlText)
+                }.distinct()
+                if (direct.isEmpty() && guessed.isEmpty()) {
                     result.success(emptyList<Map<String, Any?>>())
                     return@setMethodCallHandler
                 }
                 executor.execute {
                     try {
                         val resolver = activity.contentResolver
+                        val sources = direct + guessed.mapNotNull {
+                            ClipboardSources.resolveInferredFile(it)
+                        }
                         var total = 0
                         val failures = mutableListOf<String>()
                         val files = mutableListOf<Map<String, Any?>>()
@@ -63,7 +76,7 @@ class ClipboardBridge(activity: Activity, messenger: BinaryMessenger) {
                         }
                         // Guesses from text/HTML must not block plain-text paste.
                         // Explicit file attachments still report permission/read failures.
-                        require(files.isNotEmpty() || !hasExplicitUri) { failures.first() }
+                        require(files.isNotEmpty() || !hasExplicitAttachment) { failures.first() }
                         activity.runOnUiThread { result.success(files) }
                     } catch (error: Exception) {
                         activity.runOnUiThread { result.error("clipboard_read_failed", error.message, null) }

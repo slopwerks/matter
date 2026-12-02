@@ -26,6 +26,10 @@ class ClipboardSourcesTest {
             ClipboardSources.candidates(null, "  /storage/emulated/0/Download/pic.jpg  ", null),
         )
         assertEquals(
+            listOf("/storage/emulated/0/Download/pic.jpg"),
+            ClipboardSources.inferredPaths("  /storage/emulated/0/Download/pic.jpg  ", null),
+        )
+        assertEquals(
             listOf("content://a/1", "content://a/2"),
             ClipboardSources.candidates(null, "content://a/1\ncontent://a/2", null),
         )
@@ -35,6 +39,7 @@ class ClipboardSourcesTest {
     fun slashCommandsAndCodeStayPlainText() {
         for (text in listOf("/me", "/shrug", "call /api/messages now", "/api/messages")) {
             assertTrue(text, ClipboardSources.candidates(null, text, null).isEmpty())
+            assertNull(text, ClipboardSources.resolveInferredFile(text))
         }
     }
 
@@ -42,10 +47,56 @@ class ClipboardSourcesTest {
     fun readsExistingPathWithSpacesWithoutSplittingWords() {
         val file = File.createTempFile("clipboard photo ", ".png")
         try {
-            assertEquals(listOf(file.path), ClipboardSources.candidates(null, file.path, null))
-            assertTrue(ClipboardSources.candidates(null, "send ${file.path}", null).isEmpty())
+            val roots = listOf(file.parentFile!!.canonicalPath)
+            assertEquals(listOf(file.path), ClipboardSources.inferredPaths(file.path, null))
+            assertEquals(file.canonicalPath, ClipboardSources.resolveInferredFile(file.path, roots))
+            assertNull(ClipboardSources.resolveInferredFile("send ${file.path}", roots))
         } finally {
             file.delete()
+        }
+    }
+
+    @Test
+    fun guessedPathsNeverExposePrivateOrSystemFiles() {
+        for (path in listOf(
+            "/data/data/moe.aks.matter/files/secret.png",
+            "/data/user/0/moe.aks.matter/cache/a.jpg",
+            "/proc/self/maps",
+            "/system/build.prop",
+            "/sys/kernel/notes.mp4",
+        )) {
+            assertNull(path, ClipboardSources.resolveInferredFile(path))
+        }
+    }
+
+    @Test
+    fun guessedPathsMustLookLikeMedia() {
+        val file = File.createTempFile("notes", ".txt")
+        try {
+            val roots = listOf(file.parentFile!!.canonicalPath)
+            assertNull(ClipboardSources.resolveInferredFile(file.path, roots))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun symlinkCannotEscapeIntoSandbox() {
+        val dir = File.createTempFile("clipboard-root", "").apply { delete(); mkdirs() }
+        val outside = File.createTempFile("clipboard-secret", ".png")
+        val link = File(dir, "looks-shared.png")
+        try {
+            java.nio.file.Files.createSymbolicLink(link.toPath(), outside.toPath())
+            assertNull(
+                ClipboardSources.resolveInferredFile(
+                    link.path,
+                    listOf(dir.canonicalPath),
+                ),
+            )
+        } finally {
+            link.delete()
+            outside.delete()
+            dir.delete()
         }
     }
 
@@ -77,8 +128,12 @@ class ClipboardSourcesTest {
             <img alt='y' src='/storage/emulated/0/Download/b.png'>
         """.trimIndent()
         assertEquals(
-            listOf("content://media/external/images/media/7", "/storage/emulated/0/Download/b.png"),
+            listOf("content://media/external/images/media/7"),
             ClipboardSources.candidates(null, null, html),
+        )
+        assertEquals(
+            listOf("/storage/emulated/0/Download/b.png"),
+            ClipboardSources.inferredPaths(null, html),
         )
     }
 

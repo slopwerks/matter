@@ -69,16 +69,25 @@ class ClipboardBridgeTest {
     }
 
     @Test
-    fun existingLocalPathWithSpacesIsReadAsOneFile() {
-        val file = java.io.File.createTempFile("clipboard photo ", ".png")
-        try {
-            file.writeBytes(byteArrayOf(1, 2, 3))
-            val files = read(ClipData.newPlainText("path", file.path)) as List<*>
-            assertEquals(1, files.size)
-            assertArrayEquals(byteArrayOf(1, 2, 3), (files.single() as Map<*, *>)["bytes"] as ByteArray)
-        } finally {
-            file.delete()
+    fun privateAndSystemPathsStayPlainText() {
+        for (path in listOf(
+            "/data/data/moe.aks.matter/files/secret.png",
+            "/system/build.prop",
+            "/proc/self/maps",
+        )) {
+            assertEquals(path, emptyList<Any>(), read(ClipData.newPlainText("path", path)))
         }
+    }
+
+    @Test
+    fun webUriDoesNotBlockThePlainTextFallback() {
+        val clip = ClipData(
+            "link",
+            arrayOf("text/uri-list"),
+            ClipData.Item(Uri.parse("https://example.org/a.png")),
+        )
+        clip.addItem(ClipData.Item("file:///data/data/moe.aks.matter/x.png"))
+        assertEquals(emptyList<Any>(), read(clip))
     }
 
     @Test

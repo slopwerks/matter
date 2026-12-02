@@ -179,6 +179,37 @@ void main() {
     });
   });
 
+  testWidgets('a selected image keeps paste reachable from the caption bar', (
+    tester,
+  ) async {
+    await asAndroid(() async {
+      clipboardReturns([
+        {'name': 'clip.png', 'mime': 'image/png', 'bytes': _pixels},
+      ]);
+      final container = await _pumpComposer(
+        tester,
+        GlobalKey<MessageInputState>(),
+      );
+      await tester.tap(find.text('粘贴'));
+      await _settleClipboard(tester);
+      expect(
+        find.text('粘贴'),
+        findsNothing,
+        reason: 'caption bar replaces tabs',
+      );
+      final again = find.byKey(const ValueKey('attachment-caption-paste'));
+      expect(again, findsOneWidget);
+      await tester.tap(again);
+      await _settleClipboard(tester);
+      expect(
+        container.read(composerAttachmentDraftProvider(_key)).selected,
+        hasLength(2),
+        reason: 'pasting again adds a second image instead of replacing it',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   testWidgets(
     'panel paste reports an empty clipboard instead of doing nothing',
     (tester) async {
@@ -190,7 +221,7 @@ void main() {
         await tester.tap(find.text('粘贴'));
         await _settleClipboard(tester);
 
-        expect(find.text('剪贴板中没有可粘贴的图片或文件'), findsOneWidget);
+        expect(find.text('剪贴板中没有可粘贴的图片'), findsOneWidget);
         expect(
           container.read(composerAttachmentDraftProvider(_key)).selected,
           isEmpty,
@@ -216,7 +247,7 @@ void main() {
       await tester.tap(find.text('粘贴'));
       await _settleClipboard(tester);
 
-      expect(find.text('暂不支持粘贴该类型的文件'), findsOneWidget);
+      expect(find.text('暂不支持粘贴该类型的图片'), findsOneWidget);
       expect(
         container.read(composerAttachmentDraftProvider(_key)).selected,
         isEmpty,

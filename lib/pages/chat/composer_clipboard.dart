@@ -10,6 +10,7 @@ import 'attachment_media_utils.dart';
 
 const _clipboardChannel = MethodChannel('moe.aks.matter/clipboard');
 var _clipboardBatch = 0;
+var _imeSequence = 0;
 
 Future<List<XFile>> readClipboardAttachments() async {
   if (!kIsWeb &&
@@ -101,11 +102,13 @@ Future<List<XFile>> readClipboardAttachments() async {
 /// rejected so the composer never stages something it cannot send.
 List<XFile> insertedContentFiles(KeyboardInsertedContent content) {
   final nativeMime = content.mimeType.trim();
-  final mime = resolveAttachmentMime(
-    content.uri,
-    nativeMime.isEmpty ? null : nativeMime,
-  );
   final bytes = content.data;
+  final declared =
+      nativeMime.isEmpty ||
+          nativeMime.toLowerCase() == 'application/octet-stream'
+      ? (bytes == null ? null : lookupMimeType('', headerBytes: bytes))
+      : nativeMime;
+  final mime = resolveAttachmentMime(content.uri, declared);
   if (classifyAttachmentMime(mime) != AttachmentMediaKind.image ||
       mime == null ||
       bytes == null ||
@@ -115,8 +118,9 @@ List<XFile> insertedContentFiles(KeyboardInsertedContent content) {
   if (bytes.length > attachmentMaxBufferedBytes) {
     throw StateError('图片超过 64MB 限制');
   }
-  final name =
-      'ime_${DateTime.now().millisecondsSinceEpoch}.${attachmentImageExtension(mime)}';
+  // A counter, not a timestamp: two images inserted in the same millisecond
+  // used to share a cache key in [AttachmentMediaDraft].
+  final name = 'ime_${_imeSequence++}.${attachmentImageExtension(mime)}';
   return [XFile.fromData(bytes, name: name, path: name, mimeType: mime)];
 }
 

@@ -19,6 +19,8 @@ import 'attachment_caption_composer.dart';
 import 'attachment_image_preview_page.dart';
 import 'attachment_media_draft.dart';
 import 'attachment_media_gallery.dart';
+import 'attachment_media_utils.dart'
+    show AttachmentMediaKind, classifyAttachmentMime, resolveAttachmentMime;
 import 'attachment_location_tab.dart';
 import 'attachment_picker_controls.dart';
 import 'attachment_poll_tab.dart';
@@ -312,21 +314,23 @@ class AttachmentPickerState extends State<AttachmentPicker> {
       final files = await onPaste();
       if (!mounted) return;
       if (files.isEmpty) {
-        _showPanelMessage('剪贴板中没有可粘贴的图片或文件');
+        _showPanelMessage('剪贴板中没有可粘贴的图片');
         return;
       }
       var skipped = 0;
       final items = <AttachmentMediaItem>[];
       for (final file in files) {
-        final item = _mediaDraft.forFile(file);
-        if (!item.isImage) {
+        // Classify before [forFile] so unsupported payloads never reach the
+        // media cache that lives until the panel closes.
+        final mime = resolveAttachmentMime(file.name, file.mimeType);
+        if (classifyAttachmentMime(mime) != AttachmentMediaKind.image) {
           skipped++;
           continue;
         }
-        items.add(item);
+        items.add(_mediaDraft.forFile(file));
       }
       if (items.isEmpty) {
-        _showPanelMessage('暂不支持粘贴该类型的文件');
+        _showPanelMessage('暂不支持粘贴该类型的图片');
         return;
       }
       for (final item in items) {
@@ -542,6 +546,9 @@ class AttachmentPickerState extends State<AttachmentPicker> {
                                   _mediaDraft.hasImages &&
                                   widget.onImagesSelected == null,
                               actionLabel: _stagingImages ? '完成' : null,
+                              onPaste: widget.onPaste == null
+                                  ? null
+                                  : () => unawaited(_pasteFromClipboard()),
                               onFocus: _expandForCaption,
                               onClear: () {
                                 _mediaDraft.selected.clear();
