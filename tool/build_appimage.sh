@@ -2,8 +2,21 @@
 
 set -euo pipefail
 
+# cd to project root in case script is run from under tool/
+project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+pushd $project_dir
+
 # Check that there is an existing build
-stat build/linux/x64/release/bundle/matter > /dev/null
+if ! test -x build/linux/x64/release/bundle ; then
+  echo "ERROR: release Linux build does not exist"
+  echo "Build the project first with `flutter build linux --release`"
+  exit 1
+fi
+
+# build/ is in Gitignore so we use it for convenience
+APPIMAGE_DIR="build/linux-appimage"
+
+rm -rf $APPIMAGE_DIR
 
 # The executable hardcodes the data path and presets lib via an RPATH.
 # While lib paths can be diverted, data cannot. It is therefore more
@@ -11,20 +24,21 @@ stat build/linux/x64/release/bundle/matter > /dev/null
 # symlink as needed.
 # Is this cursed? Yes.
 # Does it work? *awkward silence* I think?
-mkdir -p AppDir/opt/matter
-mkdir -p AppDir/usr/{bin,share/applications}
-cp linux/assets/matter.png AppDir/matter.png
+mkdir -p $APPIMAGE_DIR/opt/matter
+mkdir -p $APPIMAGE_DIR/usr/{bin,share/applications}
+cp linux/assets/matter.png $APPIMAGE_DIR/matter.png
 # TODO: Figure out how to include the intermediate dependencies
-cp -r build/linux/x64/release/bundle/* AppDir/opt/matter
-cp linux/assets/moe.aks.matter.desktop AppDir/usr/share/applications/
+cp -a build/linux/x64/release/bundle/* $APPIMAGE_DIR/opt/matter
+cp linux/assets/moe.aks.matter.desktop $APPIMAGE_DIR/usr/share/applications/
 
-ln -s usr/bin/matter AppDir/AppRun
-ln -s usr/share/applications/moe.aks.matter.desktop AppDir/Matter.desktop
-ln -s matter.png AppDir/.DirIcon
-ln -s ../../opt/matter/matter AppDir/usr/bin/matter
+ln -s usr/bin/matter $APPIMAGE_DIR/AppRun
+ln -s usr/share/applications/moe.aks.matter.desktop $APPIMAGE_DIR/moe.aks.matter.desktop
+ln -s matter.png $APPIMAGE_DIR/.DirIcon
+ln -s ../../opt/matter/matter $APPIMAGE_DIR/usr/bin/matter
 
-# Afterwards you can run appimagetool on `AppDir`.
-# appimagetool.appimage ./AppDir
+# Only prompt for now
+echo "AppDir ready"
+echo "To build AppImage, run: `/path/to/appimagetool.appimage $APPIMAGE_DIR`"
 
 # TODO: Maybe switch to linuxdeploy?
 # The following script should work in theory, but the build product
@@ -39,4 +53,6 @@ ln -s ../../opt/matter/matter AppDir/usr/bin/matter
 # for i in $(ls build/linux/x64/release/bundle/lib/) ; do
 # echo -l build/linux/x64/release/bundle/lib/$i;
 # done > tool/libs.txt
-# NO_STRIP=1 linuxdeploy.appimage -e build/linux/x64/release/bundle/matter "$(cat tool/libs.txt)" -d linux/assets/moe.aks.matter.desktop -i linux/assets/matter.png --appdir ./AppDir --output appimage
+# NO_STRIP=1 linuxdeploy.appimage -e build/linux/x64/release/bundle/matter "$(cat tool/libs.txt)" -d linux/assets/moe.aks.matter.desktop -i linux/assets/matter.png --appdir $APPIMAGE_DIR --output appimage
+
+popd
