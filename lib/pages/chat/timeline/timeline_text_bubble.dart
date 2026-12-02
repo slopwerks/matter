@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +9,7 @@ import '../../../providers/text_selection_target.dart';
 import '../../../src/rust/api/matrix.dart' hide redactMessage;
 import '../../../theme/neu_colors.dart';
 import '../../../theme/tokens/app_typography.dart';
+import '../../../widgets/menu_text_selection_area.dart';
 
 import '../../../features/markdown/markdown_composer.dart';
 import '../../../features/matrix_html/matrix_html_parser.dart';
@@ -41,6 +43,7 @@ class TimelineTextBubble extends ConsumerWidget {
     required this.onMentionTap,
     required this.messageIndex,
     required this.metadata,
+    this.reactions,
     this.onMessageJumpRequested,
   });
   final ChatMessage message;
@@ -52,6 +55,7 @@ class TimelineTextBubble extends ConsumerWidget {
   final MessageMentionTapHandler onMentionTap;
   final Map<String, ChatMessage> messageIndex;
   final Widget metadata;
+  final Widget? reactions;
   final ValueChanged<String>? onMessageJumpRequested;
 
   @override
@@ -123,50 +127,107 @@ class TimelineTextBubble extends ConsumerWidget {
             ),
           )
         : null;
-    final content = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ?senderHeader,
-        if (replyContent != null)
-          TimelineReplyPreview(
-            replyToId: message.inReplyTo!,
-            replyContent: replyContent,
-            isMe: isMe,
-            onMessageJumpRequested: onMessageJumpRequested,
-          ),
-        if (readerHtml != null)
-          MatrixHtmlMessage(
-            key: ValueKey('formatted-body:${message.id}'),
-            html: readerHtml,
-            style: textStyle,
-            accentColor: isMe
-                ? outgoingBubbleForeground(context)
-                : colors.accent,
-            mentionDisplayNames: mentionDisplayNames,
-            onMentionTap: onMentionTap,
-            trailingMetadata: metadata,
-            minWidth: replyPreviewWidth,
-            selectable: selectable,
-            selectOnOpen: selecting,
-          )
-        else
-          TimelineAdaptiveTextMetadata(
-            key: ValueKey('adaptive-text-metadata:${message.id}'),
-            text: message.content,
-            textStyle: textStyle,
-            metadata: metadata,
-            maxWidth: maxBubbleWidth - 28,
-            minWidth: replyPreviewWidth,
-            linkColor: isMe ? outgoingBubbleForeground(context) : colors.accent,
-            onUrlTap: linkRouter.open,
-            mentionDisplayNames: mentionDisplayNames,
-            mentionedUserIds: message.mentionedUserIds,
-            onMentionTap: onMentionTap,
-            selectable: selecting,
-          ),
-        ?linkPreview,
-      ],
-    );
+    final linkColor = isMe ? outgoingBubbleForeground(context) : colors.accent;
+    final hasReactions = reactions != null;
+    final Widget content;
+    if (hasReactions) {
+      Widget bodyText;
+      if (readerHtml != null) {
+        bodyText = MatrixHtmlMessage(
+          key: ValueKey('formatted-body:${message.id}'),
+          html: readerHtml,
+          style: textStyle,
+          accentColor: linkColor,
+          mentionDisplayNames: mentionDisplayNames,
+          onMentionTap: onMentionTap,
+          minWidth: replyPreviewWidth,
+          selectable: selectable,
+          selectOnOpen: selecting,
+        );
+      } else {
+        bodyText = MessageText(
+          message.content,
+          style: textStyle,
+          mentionColor: linkColor,
+          linkColor: linkColor,
+          onUrlTap: linkRouter.open,
+          mentionDisplayNames: mentionDisplayNames,
+          mentionedUserIds: message.mentionedUserIds,
+          onMentionTap: onMentionTap,
+        );
+        if (selecting) {
+          bodyText = MenuTextSelectionArea(child: bodyText);
+        } else if (selectable) {
+          bodyText = SelectionArea(child: bodyText);
+        }
+      }
+      final bodyColumn = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ?senderHeader,
+          if (replyContent != null)
+            TimelineReplyPreview(
+              replyToId: message.inReplyTo!,
+              replyContent: replyContent,
+              isMe: isMe,
+              onMessageJumpRequested: onMessageJumpRequested,
+            ),
+          bodyText,
+          ?linkPreview,
+        ],
+      );
+      content = _BubbleBodyWithReactionFooter(
+        minWidth: replyPreviewWidth,
+        textScale: MediaQuery.textScalerOf(context).scale(1.0),
+        body: bodyColumn,
+        reactions: SelectionContainer.disabled(child: reactions!),
+        metadata: SelectionContainer.disabled(child: metadata),
+      );
+    } else {
+      content = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ?senderHeader,
+          if (replyContent != null)
+            TimelineReplyPreview(
+              replyToId: message.inReplyTo!,
+              replyContent: replyContent,
+              isMe: isMe,
+              onMessageJumpRequested: onMessageJumpRequested,
+            ),
+          if (readerHtml != null)
+            MatrixHtmlMessage(
+              key: ValueKey('formatted-body:${message.id}'),
+              html: readerHtml,
+              style: textStyle,
+              accentColor: linkColor,
+              mentionDisplayNames: mentionDisplayNames,
+              onMentionTap: onMentionTap,
+              trailingMetadata: metadata,
+              minWidth: replyPreviewWidth,
+              selectable: selectable,
+              selectOnOpen: selecting,
+            )
+          else
+            TimelineAdaptiveTextMetadata(
+              key: ValueKey('adaptive-text-metadata:${message.id}'),
+              text: message.content,
+              textStyle: textStyle,
+              metadata: metadata,
+              maxWidth: maxBubbleWidth - 28,
+              minWidth: replyPreviewWidth,
+              linkColor: linkColor,
+              onUrlTap: linkRouter.open,
+              mentionDisplayNames: mentionDisplayNames,
+              mentionedUserIds: message.mentionedUserIds,
+              onMentionTap: onMentionTap,
+              selectable: selecting,
+            ),
+          ?linkPreview,
+        ],
+      );
+    }
     return TimelineBubbleFrame(
       bubbleKey: ValueKey('text-bubble:${message.id}'),
       isMe: isMe,
@@ -224,5 +285,143 @@ class TimelineTextBubble extends ConsumerWidget {
       return '${found.senderName}: ${found.content}';
     }
     return '...';
+  }
+}
+
+class _BubbleBodyWithReactionFooter extends MultiChildRenderObjectWidget {
+  _BubbleBodyWithReactionFooter({
+    required Widget body,
+    required Widget reactions,
+    required Widget metadata,
+    required this.minWidth,
+    required this.textScale,
+  }) : super(children: [body, reactions, metadata]);
+
+  final double minWidth;
+  final double textScale;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderBubbleBodyWithReactionFooter(
+      minWidth: minWidth,
+      textScale: textScale,
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderBubbleBodyWithReactionFooter renderObject,
+  ) {
+    renderObject
+      ..minWidth = minWidth
+      ..textScale = textScale;
+  }
+}
+
+class _BubbleFooterParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderBubbleBodyWithReactionFooter extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _BubbleFooterParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _BubbleFooterParentData> {
+  static const _bodyFooterGap = 6.0;
+  static const _inlineGap = 8.0;
+  static const _stackedGap = 4.0;
+
+  _RenderBubbleBodyWithReactionFooter({
+    required this._minWidth,
+    required this._textScale,
+  });
+
+  double _minWidth;
+  double _textScale;
+
+  set minWidth(double value) {
+    if (_minWidth == value) return;
+    _minWidth = value;
+    markNeedsLayout();
+  }
+
+  set textScale(double value) {
+    if (_textScale == value) return;
+    _textScale = value;
+    markNeedsLayout();
+  }
+
+  RenderBox get _body => firstChild!;
+  RenderBox get _reactions => childAfter(_body)!;
+  RenderBox get _metadata => childAfter(_reactions)!;
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _BubbleFooterParentData) {
+      child.parentData = _BubbleFooterParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final maxW = constraints.maxWidth;
+    final childMax = BoxConstraints(maxWidth: maxW);
+    _body.layout(childMax, parentUsesSize: true);
+    _reactions.layout(childMax, parentUsesSize: true);
+    _metadata.layout(constraints.loosen(), parentUsesSize: true);
+
+    final singleRowMaxHeight = math.max(30.0, 22.0 * _textScale + 10.0);
+    final inlineFooterWidth =
+        _reactions.size.width + _inlineGap + _metadata.size.width;
+    final inline =
+        _reactions.size.height <= singleRowMaxHeight &&
+        (!maxW.isFinite || inlineFooterWidth <= maxW + 0.001);
+    final footerWidth = inline
+        ? inlineFooterWidth
+        : math.max(_reactions.size.width, _metadata.size.width);
+    final width = constraints.constrainWidth(
+      math.max(_minWidth, math.max(_body.size.width, footerWidth)),
+    );
+    final footerTop = _body.size.height + _bodyFooterGap;
+
+    final bodyData = _body.parentData! as _BubbleFooterParentData;
+    bodyData.offset = Offset.zero;
+    final reactionsData = _reactions.parentData! as _BubbleFooterParentData;
+    final metadataData = _metadata.parentData! as _BubbleFooterParentData;
+
+    final double height;
+    if (inline) {
+      final rowHeight = math.max(_reactions.size.height, _metadata.size.height);
+      height = footerTop + rowHeight;
+      reactionsData.offset = Offset(
+        0,
+        footerTop + (rowHeight - _reactions.size.height) / 2,
+      );
+      metadataData.offset = Offset(
+        math.max(0, width - _metadata.size.width),
+        footerTop + (rowHeight - _metadata.size.height) / 2,
+      );
+    } else {
+      height =
+          footerTop +
+          _reactions.size.height +
+          _stackedGap +
+          _metadata.size.height;
+      reactionsData.offset = Offset(0, footerTop);
+      metadataData.offset = Offset(
+        math.max(0, width - _metadata.size.width),
+        footerTop + _reactions.size.height + _stackedGap,
+      );
+    }
+
+    size = constraints.constrain(Size(width, height));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    defaultPaint(context, offset);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    return defaultHitTestChildren(result, position: position);
   }
 }
