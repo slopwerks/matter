@@ -429,6 +429,21 @@ class TimelineMessagePresenter {
               : CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (!isMe &&
+                isFirst &&
+                (message.msgType == MessageType.image ||
+                    message.msgType == MessageType.sticker) &&
+                (coreBubble is ImageMessageBubble || collectionBubble != null))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Text(
+                  message.senderName,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.neu.accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             Row(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
