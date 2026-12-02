@@ -8,14 +8,23 @@ import java.io.File
 
 class ClipboardSourcesTest {
     @Test
-    fun keepsContentAndFileUris() {
+    fun keepsContentUrisAndItemFileUris() {
         assertEquals(
             listOf("content://media/external/images/media/42"),
             ClipboardSources.candidates("content://media/external/images/media/42", null, null),
         )
         assertEquals(
             listOf("file:///storage/emulated/0/DCIM/a.png"),
-            ClipboardSources.candidates(null, "file:///storage/emulated/0/DCIM/a.png", null),
+            ClipboardSources.candidates("file:///storage/emulated/0/DCIM/a.png", null, null),
+        )
+        // Text-borne file URIs are guesses, never direct reads.
+        assertTrue(
+            ClipboardSources.candidates(null, "file:///storage/emulated/0/DCIM/a.png", null)
+                .isEmpty(),
+        )
+        assertEquals(
+            listOf("/storage/emulated/0/DCIM/a.png"),
+            ClipboardSources.inferredPaths("file:///storage/emulated/0/DCIM/a.png", null),
         )
     }
 
@@ -33,6 +42,64 @@ class ClipboardSourcesTest {
             listOf("content://a/1", "content://a/2"),
             ClipboardSources.candidates(null, "content://a/1\ncontent://a/2", null),
         )
+    }
+
+    @Test
+    fun fileUrisInTextAndHtmlNeedThePathWhitelist() {
+        // Item URIs stay direct: ClipData already scoped them to us.
+        assertEquals(
+            listOf("file:///data/data/moe.aks.matter/files/a.png"),
+            ClipboardSources.candidates("file:///data/data/moe.aks.matter/files/a.png", null, null),
+        )
+        // The same value in text or HTML is only a guess.
+        assertTrue(
+            ClipboardSources.candidates(null, "file:///data/data/moe.aks.matter/files/a.png", null)
+                .isEmpty(),
+        )
+        val html = "<img src='file:///data/data/moe.aks.matter/files/a.png'>"
+        assertTrue(ClipboardSources.candidates(null, null, html).isEmpty())
+        assertEquals(
+            listOf("/data/data/moe.aks.matter/files/a.png"),
+            ClipboardSources.inferredPaths(null, html),
+        )
+        assertNull(
+            ClipboardSources.resolveInferredFile("/data/data/moe.aks.matter/files/a.png"),
+        )
+    }
+
+    @Test
+    fun guessedFileUriInsideSharedStorageResolves() {
+        val file = File.createTempFile("clipboard shot ", ".png")
+        try {
+            val roots = listOf(file.parentFile!!.canonicalPath)
+            val uri = "file://" + file.canonicalPath
+            assertEquals(listOf(file.canonicalPath), ClipboardSources.inferredPaths(uri, null))
+            assertEquals(
+                file.canonicalPath,
+                ClipboardSources.resolveInferredFile(ClipboardSources.localPathOf(uri)!!, roots),
+            )
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun sharedRootsMatchWholeSegments() {
+        val dir = File.createTempFile("clipboard-root", "").apply { delete(); mkdirs() }
+        val sibling = File(dir.parentFile, dir.name + "-evil").apply { mkdirs() }
+        val file = File(sibling, "a.png").apply { writeBytes(byteArrayOf(1)) }
+        try {
+            assertNull(
+                ClipboardSources.resolveInferredFile(
+                    file.canonicalPath,
+                    listOf(dir.canonicalPath),
+                ),
+            )
+        } finally {
+            file.delete()
+            sibling.delete()
+            dir.delete()
+        }
     }
 
     @Test

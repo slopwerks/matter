@@ -60,32 +60,43 @@ internal object ClipboardSources {
         "mp3", "m4a", "ogg", "opus", "wav", "flac", "aac",
     )
 
-    /** Sources that can be read without touching the disk, de-duplicated. */
+    /**
+     * Sources that can be read without a local path check: the item's own URI
+     * and permission-mediated `content://` values in text/HTML.
+     *
+     * `file://` is deliberately excluded outside the item URI: text and HTML
+     * can name any readable path, so those go through [inferredPaths] and
+     * [resolveInferredFile] like bare paths do.
+     */
     fun candidates(uri: String?, text: String?, html: String?): List<String> {
         val found = LinkedHashSet<String>()
-        addUri(found, uri)
+        addItemUri(found, uri)
         if (text != null) {
             // Some apps put several URIs in one plain-text item.
-            text.split(whitespace).forEach { addUri(found, it) }
+            text.split(whitespace).forEach { addRemoteUri(found, it) }
         }
         if (html != null) {
             imageTagPattern.findAll(html).forEach { match ->
                 val src = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() }
-                if (src != null) addUri(found, unescapeHtml(src))
+                if (src != null) addRemoteUri(found, unescapeHtml(src))
             }
         }
         return found.toList()
     }
 
     /**
-     * Absolute paths mentioned in copied text. Never proves the file exists;
-     * pass each value to [resolveInferredFile] before reading it.
+     * Local paths mentioned in copied text, including `file://` URIs. Never
+     * proves the file exists; pass each value to [resolveInferredFile] first.
      */
     fun inferredPaths(text: String?, html: String?): List<String> {
         val found = LinkedHashSet<String>()
         fun add(value: String?) {
             val trimmed = value?.trim() ?: return
-            if (trimmed.startsWith("/") && !trimmed.contains("://")) found.add(trimmed)
+            if (trimmed.startsWith("file://", ignoreCase = true)) {
+                localPathOf(trimmed)?.let { found.add(it) }
+            } else if (trimmed.startsWith("/") && !trimmed.contains("://")) {
+                found.add(trimmed)
+            }
         }
         text?.lineSequence()?.forEach { add(it) }
         html?.let { source ->
@@ -94,6 +105,20 @@ internal object ClipboardSources {
             }
         }
         return found.toList()
+    }
+
+    /** Local filesystem path of a `file://` URI, or null when it is malformed. */
+    fun localPathOf(value: String): String? {
+        val trimmed = value.trim()
+        if (!trimmed.startsWith("file://", ignoreCase = true)) return null
+        val parsed = try {
+            java.net.URI(trimmed).path
+        } catch (_: java.net.URISyntaxException) {
+            // Space-bearing paths are common in shared storage and are invalid
+            // URIs, so fall back to the raw remainder.
+            java.net.URLDecoder.decode(trimmed.substringAfter("file://"), "UTF-8")
+        }
+        return parsed?.takeIf { it.startsWith("/") }
     }
 
     /**
@@ -112,10 +137,13 @@ internal object ClipboardSources {
             return null
         }
         val canonicalPath = canonical.path
-        if (deniedRoots.any { canonicalPath == it || canonicalPath.startsWith("$it/") }) {
+        if (deniedRoots.any { canonicalPath == it || canonicalPath.startsWith("${'$'}it/") }) {
             return null
         }
-        if (roots.none { canonicalPath.startsWith(it) }) return null
+        // "/sdcard" must not match "/sdcard-evil": compare whole segments.
+        if (roots.none { canonicalPath == it || canonicalPath.startsWith(it.trimEnd('/') + "/") }) {
+            return null
+        }
         val extension = canonicalPath.substringAfterLast('.', "").lowercase()
         if (extension !in extensions) return null
         return if (canonical.isFile && canonical.canRead()) canonicalPath else null
@@ -133,19 +161,30 @@ internal object ClipboardSources {
         return ClipboardDataUri(mime, payload)
     }
 
-    private fun addUri(into: MutableSet<String>, raw: String?) {
+    private fun addItemUri(into: MutableSet<String>, raw: String?) {
         val value = raw?.trim() ?: return
         if (value.isEmpty()) return
         when {
             value.startsWith("content://", ignoreCase = true) -> into.add(value)
             value.startsWith("file://", ignoreCase = true) -> into.add(value)
-            value.startsWith("data:", ignoreCase = true) -> {
-                if (dataUri(value)?.mime?.startsWith("image/") == true) {
-                    into.add(value)
-                }
-            }
+            value.startsWith("data:", ignoreCase = true) -> addDataUri(into, value)
             else -> Unit
         }
+    }
+
+    /** Text/HTML URIs: never `file://`, which must pass the path whitelist. */
+    private fun addRemoteUri(into: MutableSet<String>, raw: String?) {
+        val value = raw?.trim() ?: return
+        if (value.isEmpty()) return
+        when {
+            value.startsWith("content://", ignoreCase = true) -> into.add(value)
+            value.startsWith("data:", ignoreCase = true) -> addDataUri(into, value)
+            else -> Unit
+        }
+    }
+
+    private fun addDataUri(into: MutableSet<String>, value: String) {
+        if (dataUri(value)?.mime?.startsWith("image/") == true) into.add(value)
     }
 
     private fun unescapeHtml(value: String): String = value

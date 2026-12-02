@@ -210,6 +210,39 @@ void main() {
     });
   });
 
+  testWidgets('pasting from the poll tab returns to the media tab', (
+    tester,
+  ) async {
+    await asAndroid(() async {
+      clipboardReturns([
+        {'name': 'clip.png', 'mime': 'image/png', 'bytes': _pixels},
+      ]);
+      final container = await _pumpComposer(
+        tester,
+        GlobalKey<MessageInputState>(),
+      );
+      await tester.tap(find.text('投票'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('粘贴'),
+        findsOneWidget,
+        reason: 'dock stays on tab pages',
+      );
+      await tester.tap(find.text('粘贴'));
+      await _settleClipboard(tester);
+      expect(
+        container.read(composerAttachmentDraftProvider(_key)).selected,
+        hasLength(1),
+      );
+      expect(
+        find.byKey(const ValueKey('attachment-caption-paste')),
+        findsOneWidget,
+        reason: 'pasted image must be visible with its action bar',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   testWidgets(
     'panel paste reports an empty clipboard instead of doing nothing',
     (tester) async {

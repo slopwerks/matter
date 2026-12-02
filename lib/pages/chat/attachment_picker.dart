@@ -336,6 +336,14 @@ class AttachmentPickerState extends State<AttachmentPicker> {
       for (final item in items) {
         if (!_mediaDraft.selected.contains(item)) _mediaDraft.toggle(item);
       }
+      // Poll/location tabs hide the media action bar, so a pasted image would
+      // stay invisible until the user switched back by hand.
+      if (_tab != AttachmentTab.media) {
+        setState(() {
+          _visitedTabs.add(AttachmentTab.media);
+          _tab = AttachmentTab.media;
+        });
+      }
       if (skipped > 0) _showPanelMessage('已忽略 $skipped 个非图片文件');
     } catch (error) {
       if (mounted) _showPanelMessage('粘贴失败: $error');
