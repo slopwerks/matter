@@ -93,6 +93,7 @@ class TimelineMessageMenu extends StatefulWidget {
   final VoidCallback? onPin;
   final void Function(String emoji) onReact;
   final VoidCallback onShowFullEmojiPicker;
+  final VoidCallback? onViewReactions;
   final VoidCallback? onReadFullScreen;
 
   const TimelineMessageMenu({
@@ -114,6 +115,7 @@ class TimelineMessageMenu extends StatefulWidget {
     required this.onPin,
     required this.onReact,
     required this.onShowFullEmojiPicker,
+    this.onViewReactions,
     this.onReadFullScreen,
   });
 
@@ -313,6 +315,12 @@ class TimelineMessageMenuState extends State<TimelineMessageMenu> {
             icon: Icons.emoji_emotions_outlined,
             label: '添加贴纸包',
             onTap: () => _select(widget.onAddStickerPack!),
+          ),
+        if (!isEvent && widget.onViewReactions != null)
+          _IconTextAction(
+            icon: Icons.people_outline_rounded,
+            label: '回应详情',
+            onTap: () => _select(widget.onViewReactions!),
           ),
         if (!isEvent)
           _IconTextAction(

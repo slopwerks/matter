@@ -364,6 +364,14 @@ class TimelineMessageActions {
         ),
         onShowFullEmojiPicker: () =>
             _showEmojiPicker(overlayContext, ref, message),
+        onViewReactions: message.reactions.isNotEmpty
+            ? () => showTimelineReactionsSheet(
+                overlayContext,
+                message: message,
+                membersById: membersById,
+                currentUserId: menuAccount.isEmpty ? null : menuAccount,
+              )
+            : null,
       ),
     );
     // Confirm the menu appeared with a light haptic.
