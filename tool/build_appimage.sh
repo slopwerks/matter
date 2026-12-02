@@ -4,12 +4,12 @@ set -euo pipefail
 
 # cd to project root in case script is run from under tool/
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-pushd $project_dir
+cd $project_dir
 
 # Check that there is an existing build
 if ! test -x build/linux/x64/release/bundle ; then
   echo "ERROR: release Linux build does not exist"
-  echo "Build the project first with `flutter build linux --release`"
+  echo 'Build the project first with "flutter build linux --release"'
   exit 1
 fi
 
@@ -38,7 +38,7 @@ ln -s ../../opt/matter/matter $APPIMAGE_DIR/usr/bin/matter
 
 # Only prompt for now
 echo "AppDir ready"
-echo "To build AppImage, run: `/path/to/appimagetool.appimage $APPIMAGE_DIR`"
+echo 'To build AppImage, run: "/path/to/appimagetool.appimage $APPIMAGE_DIR"'
 
 # TODO: Maybe switch to linuxdeploy?
 # The following script should work in theory, but the build product
@@ -54,5 +54,3 @@ echo "To build AppImage, run: `/path/to/appimagetool.appimage $APPIMAGE_DIR`"
 # echo -l build/linux/x64/release/bundle/lib/$i;
 # done > tool/libs.txt
 # NO_STRIP=1 linuxdeploy.appimage -e build/linux/x64/release/bundle/matter "$(cat tool/libs.txt)" -d linux/assets/moe.aks.matter.desktop -i linux/assets/matter.png --appdir $APPIMAGE_DIR --output appimage
-
-popd
