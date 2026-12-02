@@ -97,5 +97,4 @@ local.properties
 docs/
 
 # AppImage packaging
-AppDir/
 *.AppImage
