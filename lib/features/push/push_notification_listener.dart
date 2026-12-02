@@ -8,6 +8,7 @@ import '../../pages/settings/settings_page.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../src/rust/api/matrix.dart' as rust;
+import '../../src/rust/api/matrix/notifications.dart' as notifications;
 import 'fcm_push_runtime.dart' show acceptsPushTarget;
 import 'push_runtime.dart';
 import 'push_providers.dart';
@@ -98,17 +99,38 @@ class _PushNotificationListenerState
       }
       final room = rooms.where((room) => room.id == target.roomId).firstOrNull;
       if (room == null) throw StateError('房间暂不可用，请同步后再试');
+      final messageId = await notifications.getNotificationMessageId(
+        accountUserId: target.userId,
+        roomId: target.roomId,
+        eventId: target.eventId,
+      );
       // Wait until account state has rebuilt the home route before navigating.
       await WidgetsBinding.instance.endOfFrame;
-      if (!mounted || ref.read(activeUserIdProvider) != target.userId) return;
+      if (!mounted ||
+          ref.read(activeUserIdProvider) != target.userId ||
+          !await acceptsPushTarget(target)) {
+        return;
+      }
+      if (!mounted ||
+          ref.read(activeUserIdProvider) != target.userId ||
+          !ref.read(sessionReadyProvider) ||
+          !ref.read(isLoggedInProvider)) {
+        return;
+      }
       navigator.popUntil((route) => route.isFirst);
       final opener = ref.read(notificationRoomNavigationProvider).open;
-      if (opener != null && await opener(room, messageId: target.eventId)) {
+      if (opener != null && await opener(room, messageId: messageId)) {
         return;
       }
       if (!mounted ||
           ref.read(activeUserIdProvider) != target.userId ||
           !await acceptsPushTarget(target)) {
+        return;
+      }
+      if (!mounted ||
+          ref.read(activeUserIdProvider) != target.userId ||
+          !ref.read(sessionReadyProvider) ||
+          !ref.read(isLoggedInProvider)) {
         return;
       }
       unawaited(
@@ -121,7 +143,7 @@ class _PushNotificationListenerState
               nameEventId: room.nameEventId,
               avatarEventId: room.avatarEventId,
               isDm: room.roomType == 'dm',
-              initialMessageId: target.eventId,
+              initialMessageId: messageId,
             ),
           ),
         ),

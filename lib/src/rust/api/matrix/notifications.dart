@@ -7,8 +7,20 @@ import '../../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_client`, `controls_enabled`, `keywords_from_rules`, `notification_actions`, `settings_from_rules`, `target`
+// These functions are ignored because they are not marked as `pub`: `account_client`, `controls_enabled`, `keywords_from_rules`, `notification_actions`, `notification_message_id`, `settings_from_rules`, `target`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`
+
+/// Resolve a notification event to a visible message, or open only the room
+/// when the event has no standalone timeline item and its target is unavailable.
+Future<String?> getNotificationMessageId({
+  required String accountUserId,
+  required String roomId,
+  required String eventId,
+}) => RustLib.instance.api.crateApiMatrixNotificationsGetNotificationMessageId(
+  accountUserId: accountUserId,
+  roomId: roomId,
+  eventId: eventId,
+);
 
 /// Read the server, including changes from other devices and writes not yet
 /// echoed by sync. Never present SDK fallback defaults as saved preferences.

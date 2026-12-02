@@ -144,6 +144,65 @@ async fn send_sticker(server: &MatrixMockServer, client: &Client, room_id: &Room
 }
 
 #[tokio::test]
+async fn notification_click_resolves_reaction_event_fetched_from_the_room() {
+    let _guard = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+    install_test_client(&client).await;
+    let room_id = room_id!("!reaction-notification:localhost");
+    join_room(&server, &client, room_id).await;
+    server
+        .mock_room_event()
+        .room(room_id)
+        .match_event_id()
+        .ok(EventFactory::new()
+            .room(room_id)
+            .sender(user_id!("@bob:localhost"))
+            .reaction(event_id!("$message:localhost"), "👍")
+            .event_id(event_id!("$reaction:localhost"))
+            .into())
+        .mount()
+        .await;
+    let message_id = crate::api::matrix::notifications::get_notification_message_id(
+        client.user_id().unwrap().to_string(),
+        room_id.to_string(),
+        "$reaction:localhost".to_owned(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(message_id.as_deref(), Some("$message:localhost"));
+}
+
+#[tokio::test]
+async fn notification_event_fetch_failure_preserves_the_original_message_target() {
+    let _guard = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+    install_test_client(&client).await;
+    let room_id = room_id!("!notification-unavailable:localhost");
+    join_room(&server, &client, room_id).await;
+    server
+        .mock_room_event()
+        .room(room_id)
+        .ok_with_template(
+            wiremock::ResponseTemplate::new(404)
+                .set_body_json(serde_json::json!({"errcode": "M_NOT_FOUND", "error": "gone"})),
+        )
+        .mount()
+        .await;
+    let target = crate::api::matrix::notifications::get_notification_message_id(
+        client.user_id().unwrap().to_string(),
+        room_id.to_string(),
+        "$message:localhost".to_owned(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(target.as_deref(), Some("$message:localhost"));
+}
+
+#[tokio::test]
 async fn desktop_notification_reaches_stream_before_unread_cache_updates() {
     let _guard = ACCOUNT_TEST_LOCK.lock().await;
     let _state = AccountTestState::capture().await;
