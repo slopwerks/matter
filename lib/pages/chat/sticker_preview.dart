@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/chat_provider.dart';
 import '../../theme/neu_colors.dart';
 import '../../widgets/app_avatar.dart';
+import '../../widgets/image_pacing.dart';
 import 'sticker_catalog.dart';
 
 class StickerFlightPreview extends StatelessWidget {
@@ -116,7 +117,12 @@ class RemoteStickerPreview extends ConsumerStatefulWidget {
   final StickerItem sticker;
   final BoxFit fit;
   final String? fallback;
+
+  /// Target width in device pixels. Height follows the sticker's aspect ratio,
+  /// so tall stickers keep their detail instead of being boxed to a square.
   final int? cacheDimension;
+  final ImagePaintBudget? paintBudget;
+  final ImageDecodeLimiter? decodeLimiter;
 
   const RemoteStickerPreview({
     super.key,
@@ -124,6 +130,8 @@ class RemoteStickerPreview extends ConsumerStatefulWidget {
     this.fit = BoxFit.contain,
     this.fallback,
     this.cacheDimension,
+    this.paintBudget,
+    this.decodeLimiter,
   });
 
   @override
@@ -185,7 +193,8 @@ class _RemoteStickerPreviewState extends ConsumerState<RemoteStickerPreview> {
         imageUrl: resolvedUrl,
         fit: widget.fit,
         cacheWidth: cacheDimension,
-        cacheHeight: cacheDimension,
+        paintBudget: widget.paintBudget,
+        decodeLimiter: widget.decodeLimiter,
         onLoaded: sourceUrl.startsWith('mxc://')
             ? () {
                 if (_sourceUrl == sourceUrl) {

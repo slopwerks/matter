@@ -1,16 +1,20 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
 import '../../providers/disabled_sticker_packs_provider.dart';
+import '../../src/rust/api/matrix.dart' as rust_api show StickerPack;
 import '../../src/rust/api/matrix.dart'
     show setStickerPacksCollected, StickerPackKey;
 import '../../widgets/sheets.dart';
 import '../../theme/neu_colors.dart';
 import '../../theme/material_theme.dart';
+import '../../widgets/image_pacing.dart';
 import 'sticker_catalog.dart';
 import 'sticker_preview.dart';
 import 'desktop_picker_preview.dart';
@@ -40,13 +44,16 @@ class StickerPackPanel extends ConsumerStatefulWidget {
 }
 
 class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
-  final GlobalKey _scrollViewportKey = GlobalKey();
   final ScrollController _packStripController = ScrollController();
-  final List<GlobalKey> _headerKeys = [];
   final Map<String, GlobalKey> _stickerKeys = {};
   final Map<String, StickerItem> _visibleStickers = {};
-  int _activePackIndex = 0;
-  int _gridColumns = 5;
+  // Scroll updates must not rebuild the panel: only the pack strip and the
+  // section headers listen to the active pack.
+  final ValueNotifier<int> _activePackIndex = ValueNotifier<int>(0);
+  final ImagePaintBudget _paintBudget = ImagePaintBudget(maxPerFrame: 2);
+  final ImageDecodeLimiter _decodeLimiter = ImageDecodeLimiter(
+    maxConcurrent: 2,
+  );
   bool _isJumpingToPack = false;
 
   int _gridColumnsForWidth(double width) {
@@ -56,17 +63,19 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
 
   int _jumpGeneration = 0;
   List<StickerPack> _packs = const [];
+  List<rust_api.StickerPack>? _remotePacks;
+  Set<StickerPackKey>? _disabledPacks;
+  String? _catalogQuery;
+  List<_StickerRow> _rows = const [];
+  final List<double> _packOffsets = [];
+  double _rowsExtent = 0;
+  double _rowsCellSize = 0;
+  Object? _rowsTypography;
+  List<StickerPack>? _rowsPacks;
+  int _rowsColumns = 0;
+  bool _activePackUpdateScheduled = false;
   OverlayEntry? _holdPreviewOverlay;
   StickerItem? _holdPreviewSticker;
-
-  void _syncPackKeys(int count) {
-    while (_headerKeys.length < count) {
-      _headerKeys.add(GlobalKey());
-    }
-    while (_headerKeys.length > count) {
-      _headerKeys.removeLast();
-    }
-  }
 
   GlobalKey _stickerKeyFor(StickerItem sticker) {
     return _stickerKeys.putIfAbsent(sticker.id, GlobalKey.new);
@@ -83,6 +92,96 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       );
   }
 
+  // Converting and filtering the catalog is O(stickers), so keep it out of
+  // rebuilds that only change layout (window resize, theme, parent updates).
+  List<StickerPack> _resolvePacks(
+    List<rust_api.StickerPack> remotePacks,
+    Set<StickerPackKey>? disabledPacks,
+  ) {
+    if (identical(remotePacks, _remotePacks) &&
+        identical(disabledPacks, _disabledPacks) &&
+        widget.query == _catalogQuery) {
+      return _packs;
+    }
+    _remotePacks = remotePacks;
+    _disabledPacks = disabledPacks;
+    _catalogQuery = widget.query;
+    final packs = searchStickerPacks(
+      stickerPacksFromRemote(remotePacks)
+          .where((pack) => disabledPacks?.contains(pack.key) != true)
+          .toList(),
+      widget.query,
+    );
+    _packs = packs;
+    _rows = const [];
+    _jumpGeneration++;
+    _isJumpingToPack = false;
+    _syncVisibleStickers(packs);
+    _stickerKeys.removeWhere((id, _) => !_visibleStickers.containsKey(id));
+    _scheduleActivePackUpdate();
+    return packs;
+  }
+
+  /// One list item per pack header or grid row. A sliver list then builds only
+  /// the rows near the viewport instead of one sliver tree per pack.
+  void _measureRows(
+    BuildContext context,
+    List<StickerPack> packs,
+    int columns,
+    double cellSize,
+  ) {
+    final style = _packHeaderStyle(context);
+    final direction = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final typography = (style, direction, scaler, locale);
+    if (identical(packs, _rowsPacks) &&
+        columns == _rowsColumns &&
+        cellSize == _rowsCellSize &&
+        typography == _rowsTypography) {
+      return;
+    }
+    _rowsPacks = packs;
+    _rowsColumns = columns;
+    _rowsCellSize = cellSize;
+    _rowsTypography = typography;
+    final rows = <_StickerRow>[];
+    final packOffsets = <double>[];
+    var offset = 8.0; // SliverPadding above the first pack.
+    final painter = TextPainter(
+      textDirection: direction,
+      textScaler: scaler,
+      locale: locale,
+      maxLines: 1,
+    );
+    for (var packIndex = 0; packIndex < packs.length; packIndex++) {
+      painter.text = TextSpan(text: packs[packIndex].title, style: style);
+      painter.layout();
+      final headerExtent = math.max(painter.height, 16.0) + 12;
+      packOffsets.add(offset);
+      rows.add(_PackHeaderRow(packIndex, headerExtent));
+      offset += headerExtent;
+      final count = packs[packIndex].stickers.length;
+      for (var start = 0; start < count; start += columns) {
+        final end = math.min(start + columns, count);
+        final last = end == count;
+        rows.add(_PackStickerRow(packIndex, start, end, last: last));
+        offset += cellSize + (last ? 8 : 4);
+      }
+    }
+    painter.dispose();
+    _rows = rows;
+    _packOffsets
+      ..clear()
+      ..addAll(packOffsets);
+    _rowsExtent = offset - 8;
+  }
+
+  TextStyle _packHeaderStyle(BuildContext context) =>
+      DefaultTextStyle.of(context).style
+          .merge(Theme.of(context).textTheme.bodySmall)
+          .copyWith(fontWeight: FontWeight.w700);
+
   Future<void> _jumpToPack(int index) async {
     if (index < 0 || index >= _packs.length) return;
     final generation = ++_jumpGeneration;
@@ -93,8 +192,8 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || generation != _jumpGeneration) return;
       if (!widget.scrollController.hasClients) return;
-      var targetOffset = _offsetForBuiltHeader(index);
-      targetOffset ??= _estimatedPackOffset(index);
+      if (index >= _packOffsets.length) return;
+      final targetOffset = _packScrollOffset(index);
       await widget.scrollController.animateTo(
         targetOffset.clamp(
           widget.scrollController.position.minScrollExtent,
@@ -103,22 +202,6 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
       );
-
-      // A distant lazy sliver may only exist after the approximate jump.
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted || generation != _jumpGeneration) return;
-      final correctedOffset = _offsetForBuiltHeader(index);
-      if (correctedOffset != null &&
-          (correctedOffset - widget.scrollController.offset).abs() > 1) {
-        await widget.scrollController.animateTo(
-          correctedOffset.clamp(
-            widget.scrollController.position.minScrollExtent,
-            widget.scrollController.position.maxScrollExtent,
-          ),
-          duration: const Duration(milliseconds: 120),
-          curve: Curves.easeOutCubic,
-        );
-      }
     } catch (error) {
       debugPrint('Jump to sticker pack failed: $error');
     } finally {
@@ -129,38 +212,18 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
     }
   }
 
-  double? _offsetForBuiltHeader(int index) {
-    if (!widget.scrollController.hasClients) return null;
-    final viewportBox =
-        _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    final headerBox =
-        _headerKeys[index].currentContext?.findRenderObject() as RenderBox?;
-    if (viewportBox == null ||
-        !viewportBox.hasSize ||
-        headerBox == null ||
-        !headerBox.hasSize) {
-      return null;
+  /// Offset of a pack header from the row extents, so a pack that has never been
+  /// laid out can still be reached in one step.
+  double _packScrollOffset(int index) {
+    if (index >= 0 && index < _packOffsets.length) {
+      return math.max(0, _packOffsets[index] - 8);
     }
-    final top = headerBox.localToGlobal(Offset.zero, ancestor: viewportBox).dy;
-    return widget.scrollController.offset + top - 8;
-  }
-
-  double _estimatedPackOffset(int index) {
-    if (!widget.scrollController.hasClients || _packs.length <= 1) return 0;
-    double packWeight(StickerPack pack) =>
-        1 + (pack.stickers.length / _gridColumns).ceilToDouble();
-    final before = _packs.take(index).fold<double>(0, (sum, pack) {
-      return sum + packWeight(pack);
-    });
-    final total = _packs.fold<double>(0, (sum, pack) {
-      return sum + packWeight(pack);
-    });
-    return widget.scrollController.position.maxScrollExtent * before / total;
+    return 0;
   }
 
   void _setActivePack(int index, {bool revealThumbnail = true}) {
-    if (index == _activePackIndex) return;
-    setState(() => _activePackIndex = index);
+    if (index == _activePackIndex.value) return;
+    _activePackIndex.value = index;
     if (revealThumbnail) {
       unawaited(_revealPackThumbnail(index));
     }
@@ -168,7 +231,11 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
 
   Future<void> _revealPackThumbnail(int index) async {
     await WidgetsBinding.instance.endOfFrame;
-    if (!mounted || !_packStripController.hasClients) return;
+    if (!mounted ||
+        index != _activePackIndex.value ||
+        !_packStripController.hasClients) {
+      return;
+    }
     final itemStride = widget.packStripAtBottom
         ? desktopPickerGroupSize + desktopPickerGroupGap
         : 48.0;
@@ -195,46 +262,61 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   }
 
   void _updateActivePackByViewport() {
-    if (_isJumpingToPack) return;
-    final viewportBox =
-        _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    if (viewportBox == null || !viewportBox.hasSize) return;
-
+    if (_isJumpingToPack || !mounted) return;
+    // Headers are lazy, so a viewport deep inside a tall pack may have no
+    // header widget built at all. The measured row offsets are exact, so use
+    // them instead of the built headers; otherwise the indicator falls back to
+    // pack 0.
+    final offsets = _packOffsets;
+    if (_packs.isEmpty) {
+      _setActivePack(0, revealThumbnail: false);
+      return;
+    }
+    if (!widget.scrollController.hasClients) return;
+    if (offsets.length != _packs.length) return;
     const activationLine = 20.0;
-    int bestIndex = 0;
-    double bestTop = double.negativeInfinity;
-    double nextPositiveTop = double.infinity;
-
-    for (var i = 0; i < _headerKeys.length; i++) {
-      final context = _headerKeys[i].currentContext;
-      final box = context?.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) continue;
-
-      final top = box.localToGlobal(Offset.zero, ancestor: viewportBox).dy;
-      if (top <= activationLine && top >= bestTop) {
-        bestTop = top;
-        bestIndex = i;
-      } else if (bestTop == double.negativeInfinity && top < nextPositiveTop) {
-        nextPositiveTop = top;
-        bestIndex = i;
+    final line = widget.scrollController.offset + activationLine;
+    var lower = 0;
+    var upper = offsets.length;
+    while (lower < upper) {
+      final middle = (lower + upper) ~/ 2;
+      if (offsets[middle] <= line) {
+        lower = middle + 1;
+      } else {
+        upper = middle;
       }
     }
-
-    if (bestIndex != _activePackIndex && mounted) {
-      _setActivePack(bestIndex);
+    final index = math.max(0, lower - 1);
+    if (index != _activePackIndex.value) {
+      _setActivePack(index);
     }
   }
 
+  void _scheduleActivePackUpdate() {
+    if (_activePackUpdateScheduled) return;
+    _activePackUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _activePackUpdateScheduled = false;
+      if (mounted) _updateActivePackByViewport();
+    });
+  }
+
   bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _jumpGeneration++;
+      _isJumpingToPack = false;
+    }
     if (notification is ScrollStartNotification ||
         notification is ScrollUpdateNotification ||
         notification is OverscrollNotification) {
       _hideHoldPreview();
     }
-    if (notification is ScrollUpdateNotification) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _updateActivePackByViewport();
-      });
+    if (notification is ScrollUpdateNotification ||
+        notification is ScrollEndNotification) {
+      _paintBudget.poke();
+      _scheduleActivePackUpdate();
     }
     return false;
   }
@@ -296,6 +378,8 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   @override
   void dispose() {
     _hideHoldPreview();
+    _paintBudget.dispose();
+    _activePackIndex.dispose();
     _packStripController.dispose();
     super.dispose();
   }
@@ -307,7 +391,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
     if (widget.query != oldWidget.query) {
       _jumpGeneration++;
       _isJumpingToPack = false;
-      _activePackIndex = 0;
+      _activePackIndex.value = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (widget.scrollController.hasClients) {
@@ -349,19 +433,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       onPointerSignal: (_) => _hideHoldPreview(),
       child: packsAsync.when(
         data: (remotePacks) {
-          final packs = searchStickerPacks(
-            stickerPacksFromRemote(remotePacks)
-                .where((pack) => disabledPacks?.contains(pack.key) != true)
-                .toList(),
-            widget.query,
-          );
-          _activePackIndex = _activePackIndex.clamp(
-            0,
-            packs.isEmpty ? 0 : packs.length - 1,
-          );
-          _packs = packs;
-          _syncPackKeys(packs.length);
-          _syncVisibleStickers(packs);
+          final packs = _resolvePacks(remotePacks, disabledPacks);
           return _buildPackStream(packs, roomNames);
         },
         loading: () => Center(
@@ -469,7 +541,8 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
                   label: pack.title,
                   sticker: pack.stickers.isEmpty ? null : pack.stickers.first,
                   fallback: pack.accent,
-                  selected: index == _activePackIndex,
+                  activeIndex: _activePackIndex,
+                  index: index,
                   onTap: () => _jumpToPack(index),
                 );
               },
@@ -481,141 +554,51 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final columns = _gridColumnsForWidth(constraints.maxWidth);
-              _gridColumns = columns;
-              return KeyedSubtree(
-                key: _scrollViewportKey,
-                child: NotificationListener<OverscrollIndicatorNotification>(
-                  onNotification: (notification) {
-                    notification.disallowIndicator();
-                    return false;
-                  },
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _handleScrollNotification,
-                    child: CustomScrollView(
-                      controller: widget.scrollController,
-                      physics: const BouncingScrollPhysics(),
-                      slivers: [
-                        const SliverPadding(padding: EdgeInsets.only(top: 8)),
-                        for (var i = 0; i < packs.length; i++) ...[
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              key: _headerKeys[i],
-                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: BoxDecoration(
-                                      color: i == _activePackIndex
-                                          ? colors.accent
-                                          : colors.textTertiary.withValues(
-                                              alpha: 0.65,
-                                            ),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      packs[i].title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                            color: i == _activePackIndex
-                                                ? colors.text
-                                                : colors.textSecondary,
-                                          ),
-                                    ),
-                                  ),
-                                  if (account != null &&
-                                      importedPackScope(
-                                            packs[i],
-                                            roomId: widget.roomId,
-                                          ) !=
-                                          null)
-                                    GestureDetector(
-                                      onTap: () => unawaited(
-                                        _removePack(context, packs[i], account),
-                                      ),
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(left: 8),
-                                        child: Icon(
-                                          Icons.remove_circle_outline,
-                                          size: 16,
-                                          color: colors.textTertiary,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
+              final cellSize = math.max(
+                1.0,
+                (constraints.maxWidth - 16 - (columns - 1) * 4) / columns,
+              );
+              _measureRows(context, packs, columns, cellSize);
+              _paintBudget.poke();
+              _scheduleActivePackUpdate();
+              final rows = _rows;
+              return NotificationListener<OverscrollIndicatorNotification>(
+                onNotification: (notification) {
+                  notification.disallowIndicator();
+                  return false;
+                },
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _handleScrollNotification,
+                  child: CustomScrollView(
+                    controller: widget.scrollController,
+                    physics: const BouncingScrollPhysics(),
+                    slivers: [
+                      const SliverPadding(padding: EdgeInsets.only(top: 8)),
+                      SliverVariedExtentList(
+                        delegate: _StickerRowsDelegate(
+                          childCount: rows.length,
+                          totalExtent: _rowsExtent,
+                          builder: (context, index) => _buildPackRow(
+                            context,
+                            rows[index],
+                            packs,
+                            columns,
+                            cellSize,
+                            roomNames,
+                            account,
                           ),
-                          SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                            sliver: SliverGrid(
-                              delegate: SliverChildBuilderDelegate((
-                                context,
-                                index,
-                              ) {
-                                final sticker = packs[i].stickers[index];
-                                final stickerKey = _stickerKeyFor(sticker);
-                                final card = _StickerCard(
-                                  key: stickerKey,
-                                  sticker: sticker,
-                                  onTap: () {
-                                    _hideHoldPreview();
-                                    final sourceRect = _globalRectFor(
-                                      stickerKey,
-                                    );
-                                    widget.onStickerSelected(
-                                      sticker,
-                                      sourceRect,
-                                    );
-                                  },
-                                  onLongPressStart: (_) =>
-                                      _showHoldPreview(sticker),
-                                  onLongPressMoveUpdate: (details) =>
-                                      _updateHoldPreviewAt(
-                                        details.globalPosition,
-                                      ),
-                                  onLongPressEnd: (_) => _hideHoldPreview(),
-                                  onLongPressCancel: _hideHoldPreview,
-                                );
-                                return widget.packStripAtBottom
-                                    ? DesktopPickerPreview(
-                                        preview: RemoteStickerPreview(
-                                          sticker: sticker,
-                                          cacheDimension: 256,
-                                        ),
-                                        name: sticker.shortcode == null
-                                            ? sticker.body
-                                            : ':${sticker.shortcode}:',
-                                        details:
-                                            '${sticker.body}\n${packs[i].title}\n${stickerPackSourceLabel(packs[i], roomNames)}',
-                                        child: card,
-                                      )
-                                    : card;
-                              }, childCount: packs[i].stickers.length),
-                              gridDelegate:
-                                  SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: columns,
-                                    crossAxisSpacing: 4,
-                                    mainAxisSpacing: 4,
-                                    childAspectRatio: 1,
-                                  ),
-                            ),
-                          ),
-                        ],
-                        const SliverPadding(
-                          padding: EdgeInsets.only(bottom: 10),
                         ),
-                      ],
-                    ),
+                        itemExtentBuilder: (index, _) {
+                          final row = rows[index];
+                          return switch (row) {
+                            _PackHeaderRow(:final extent) => extent,
+                            _PackStickerRow(:final last) =>
+                              cellSize + (last ? 8 : 4),
+                          };
+                        },
+                      ),
+                      const SliverPadding(padding: EdgeInsets.only(bottom: 10)),
+                    ],
                   ),
                 ),
               );
@@ -625,6 +608,272 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       ],
     );
   }
+
+  Widget _buildPackRow(
+    BuildContext context,
+    _StickerRow row,
+    List<StickerPack> packs,
+    int columns,
+    double cellSize,
+    Map<String, String> roomNames,
+    String? account,
+  ) {
+    switch (row) {
+      case _PackHeaderRow(:final packIndex):
+        return _buildPackHeader(context, packs[packIndex], packIndex, account);
+      case _PackStickerRow(
+        :final packIndex,
+        :final start,
+        :final end,
+        :final last,
+      ):
+        final pack = packs[packIndex];
+        final cacheWidth = _stickerCacheWidth(context, cellSize);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(8, 0, 8, last ? 8 : 4),
+          child: SizedBox(
+            height: cellSize,
+            child: Row(
+              children: [
+                for (var slot = 0; slot < columns; slot++) ...[
+                  if (slot > 0) const SizedBox(width: 4),
+                  Expanded(
+                    child: slot < end - start
+                        ? _buildStickerCell(
+                            context,
+                            pack,
+                            start + slot,
+                            roomNames,
+                            cacheWidth,
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+    }
+  }
+
+  Widget _buildPackHeader(
+    BuildContext context,
+    StickerPack pack,
+    int index,
+    String? account,
+  ) {
+    final colors = context.neu;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Row(
+        children: [
+          _ActivePackItem(
+            activeIndex: _activePackIndex,
+            index: index,
+            builder: (context, active, _) => Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: active
+                    ? colors.accent
+                    : colors.textTertiary.withValues(alpha: 0.65),
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _ActivePackItem(
+              activeIndex: _activePackIndex,
+              index: index,
+              builder: (context, active, _) => Text(
+                pack.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _packHeaderStyle(
+                  context,
+                ).copyWith(color: active ? colors.text : colors.textSecondary),
+              ),
+            ),
+          ),
+          if (account != null &&
+              importedPackScope(pack, roomId: widget.roomId) != null)
+            GestureDetector(
+              onTap: () => unawaited(_removePack(context, pack, account)),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Icon(
+                  Icons.remove_circle_outline,
+                  size: 16,
+                  color: colors.textTertiary,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStickerCell(
+    BuildContext context,
+    StickerPack pack,
+    int index,
+    Map<String, String> roomNames,
+    int cacheWidth,
+  ) {
+    final sticker = pack.stickers[index];
+    final stickerKey = _stickerKeyFor(sticker);
+    final card = _StickerCard(
+      key: stickerKey,
+      sticker: sticker,
+      cacheWidth: cacheWidth,
+      paintBudget: _paintBudget,
+      decodeLimiter: _decodeLimiter,
+      onTap: () {
+        _hideHoldPreview();
+        final sourceRect = _globalRectFor(stickerKey);
+        widget.onStickerSelected(sticker, sourceRect);
+      },
+      onLongPressStart: (_) => _showHoldPreview(sticker),
+      onLongPressMoveUpdate: (details) =>
+          _updateHoldPreviewAt(details.globalPosition),
+      onLongPressEnd: (_) => _hideHoldPreview(),
+      onLongPressCancel: _hideHoldPreview,
+    );
+    return widget.packStripAtBottom
+        ? DesktopPickerPreview(
+            preview: RemoteStickerPreview(
+              sticker: sticker,
+              cacheDimension: 256,
+            ),
+            name: sticker.shortcode == null
+                ? sticker.body
+                : ':${sticker.shortcode}:',
+            details:
+                '${sticker.body}\n${pack.title}\n${stickerPackSourceLabel(pack, roomNames)}',
+            child: card,
+          )
+        : card;
+  }
+
+  /// Matches the decoded bitmap to the cell's device pixels. Decoding a large
+  /// preview for every visible cell makes a fling upload far more pixels than
+  /// the panel can ever show.
+  int _stickerCacheWidth(BuildContext context, double cellSize) {
+    final contentSize = math.max(1.0, cellSize - 8); // _StickerCard padding.
+    final devicePixels = (contentSize * MediaQuery.devicePixelRatioOf(context))
+        .ceil();
+    return devicePixels.clamp(48, 256);
+  }
+}
+
+/// Declares the exact extent of every row, so scroll extent and pack
+/// navigation do not depend on estimates derived from the rows built so far.
+class _StickerRowsDelegate extends SliverChildBuilderDelegate {
+  _StickerRowsDelegate({
+    required NullableIndexedWidgetBuilder builder,
+    required int childCount,
+    required this.totalExtent,
+  }) : super(builder, childCount: childCount);
+
+  final double totalExtent;
+
+  @override
+  double? estimateMaxScrollOffset(
+    int firstIndex,
+    int lastIndex,
+    double leadingScrollOffset,
+    double trailingScrollOffset,
+  ) => totalExtent;
+}
+
+sealed class _StickerRow {
+  const _StickerRow(this.packIndex);
+
+  final int packIndex;
+}
+
+class _PackHeaderRow extends _StickerRow {
+  const _PackHeaderRow(super.packIndex, this.extent);
+
+  final double extent;
+}
+
+class _PackStickerRow extends _StickerRow {
+  const _PackStickerRow(
+    super.packIndex,
+    this.start,
+    this.end, {
+    required this.last,
+  });
+
+  final int start;
+  final int end;
+  final bool last;
+}
+
+/// Rebuilds only when [index] starts or stops being the active pack, so a pack
+/// boundary crossed while scrolling does not touch every header or thumbnail.
+typedef _ActivePackItemBuilder = Widget Function(
+  BuildContext context,
+  bool active,
+  Widget? child,
+);
+
+class _ActivePackItem extends StatefulWidget {
+  final ValueListenable<int> activeIndex;
+  final int index;
+  final _ActivePackItemBuilder builder;
+  final Widget? child;
+
+  const _ActivePackItem({
+    required this.activeIndex,
+    required this.index,
+    required this.builder,
+    this.child,
+  });
+
+  @override
+  State<_ActivePackItem> createState() => _ActivePackItemState();
+}
+
+class _ActivePackItemState extends State<_ActivePackItem> {
+  late int _activeValue = widget.activeIndex.value;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.activeIndex.addListener(_activeChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ActivePackItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeIndex != widget.activeIndex) {
+      oldWidget.activeIndex.removeListener(_activeChanged);
+      widget.activeIndex.addListener(_activeChanged);
+    }
+    _activeValue = widget.activeIndex.value;
+  }
+
+  void _activeChanged() {
+    final next = widget.activeIndex.value;
+    if (next == _activeValue) return;
+    final wasActive = _activeValue == widget.index;
+    final isActive = next == widget.index;
+    _activeValue = next;
+    if (wasActive || isActive) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.activeIndex.removeListener(_activeChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _activeValue == widget.index, widget.child);
 }
 
 class _PackThumb extends StatelessWidget {
@@ -632,7 +881,8 @@ class _PackThumb extends StatelessWidget {
   final bool desktop;
   final StickerItem? sticker;
   final String fallback;
-  final bool selected;
+  final ValueListenable<int> activeIndex;
+  final int index;
   final VoidCallback onTap;
 
   const _PackThumb({
@@ -640,67 +890,74 @@ class _PackThumb extends StatelessWidget {
     required this.label,
     required this.sticker,
     required this.fallback,
-    required this.selected,
+    required this.activeIndex,
+    required this.index,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final colors = context.neu;
+    final preview = sticker == null
+        ? Center(child: Text(fallback))
+        : RemoteStickerPreview(
+            sticker: sticker!,
+            fallback: fallback,
+            cacheDimension: 96,
+          );
     if (desktop) {
-      return Semantics(
-        selected: selected,
-        button: true,
-        child: IconButton(
-          tooltip: label,
-          onPressed: onTap,
-          isSelected: selected,
-          style: desktopPickerGroupButtonStyle(context, selected: selected),
-          icon: Padding(
-            padding: const EdgeInsets.all(6),
-            child: sticker == null
-                ? Center(child: Text(fallback))
-                : RemoteStickerPreview(
-                    sticker: sticker!,
-                    fallback: fallback,
-                    cacheDimension: 96,
-                  ),
-          ),
-        ),
+      return _ActivePackItem(
+        activeIndex: activeIndex,
+        index: index,
+        builder: (context, active, child) {
+          return Semantics(
+            selected: active,
+            button: true,
+            child: IconButton(
+              tooltip: label,
+              onPressed: onTap,
+              isSelected: active,
+              style: desktopPickerGroupButtonStyle(context, selected: active),
+              icon: child ?? const SizedBox.shrink(),
+            ),
+          );
+        },
+        child: Padding(padding: const EdgeInsets.all(6), child: preview),
       );
     }
     return Tooltip(
       message: label,
-      child: Semantics(
-        selected: selected,
-        button: true,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(NeuRadius.button),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            width: 40,
-            height: 40,
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: selected ? colors.accentSoft : colors.card,
-              borderRadius: BorderRadius.circular(NeuRadius.button),
-              border: Border.all(
-                color: selected
-                    ? colors.accent.withValues(alpha: 0.5)
-                    : colors.hairline,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(NeuRadius.button),
+        onTap: onTap,
+        child: _ActivePackItem(
+          activeIndex: activeIndex,
+          index: index,
+          builder: (context, active, child) {
+            return Semantics(
+              selected: active,
+              button: true,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                width: 40,
+                height: 40,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: active ? colors.accentSoft : colors.card,
+                  borderRadius: BorderRadius.circular(NeuRadius.button),
+                  border: Border.all(
+                    color: active
+                        ? colors.accent.withValues(alpha: 0.5)
+                        : colors.hairline,
+                  ),
+                ),
+                child: child,
               ),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(NeuRadius.tag),
-              child: sticker == null
-                  ? Center(child: Text(fallback))
-                  : RemoteStickerPreview(
-                      sticker: sticker!,
-                      fallback: fallback,
-                      cacheDimension: 96,
-                    ),
-            ),
+            );
+          },
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(NeuRadius.tag),
+            child: preview,
           ),
         ),
       ),
@@ -710,6 +967,9 @@ class _PackThumb extends StatelessWidget {
 
 class _StickerCard extends StatelessWidget {
   final StickerItem sticker;
+  final int? cacheWidth;
+  final ImagePaintBudget? paintBudget;
+  final ImageDecodeLimiter? decodeLimiter;
   final VoidCallback onTap;
   final GestureLongPressStartCallback onLongPressStart;
   final GestureLongPressMoveUpdateCallback onLongPressMoveUpdate;
@@ -719,6 +979,9 @@ class _StickerCard extends StatelessWidget {
   const _StickerCard({
     super.key,
     required this.sticker,
+    this.cacheWidth,
+    this.paintBudget,
+    this.decodeLimiter,
     required this.onTap,
     required this.onLongPressStart,
     required this.onLongPressMoveUpdate,
@@ -746,7 +1009,12 @@ class _StickerCard extends StatelessWidget {
           padding: const EdgeInsets.all(4),
           child: AspectRatio(
             aspectRatio: sticker.aspectRatio,
-            child: RemoteStickerPreview(sticker: sticker, cacheDimension: 240),
+            child: RemoteStickerPreview(
+              sticker: sticker,
+              cacheDimension: cacheWidth,
+              paintBudget: paintBudget,
+              decodeLimiter: decodeLimiter,
+            ),
           ),
         ),
       ),
