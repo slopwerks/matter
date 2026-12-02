@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -216,7 +217,7 @@ class MainActivity : FlutterActivity() {
                     if (path.isNullOrBlank()) {
                         result.error("invalid_path", "文件路径无效", null)
                     } else {
-                        requestFileOpen(path, result)
+                        requestFileOpen(path, call.argument<String>("mimeType"), result)
                     }
                 }
 
@@ -229,16 +230,25 @@ class MainActivity : FlutterActivity() {
 
     private fun requestFileOpen(
         path: String,
+        mimeType: String?,
         result: MethodChannel.Result,
     ) {
         try {
             val file = File(path).canonicalFile
             val root = File(cacheDir, "matter_open_files").canonicalFile
             require(file.isFile && file.parentFile?.parentFile == root) { "找不到待打开的文件" }
+            val resolvedMime = mimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                ?: file.extension.lowercase().takeIf { it.isNotEmpty() }?.let { ext ->
+                    when (ext) {
+                        "md", "markdown" -> "text/markdown"
+                        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                    }
+                }
+                ?: "*/*"
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
             val view =
                 Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "text/markdown")
+                    setDataAndType(uri, resolvedMime)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             startActivity(Intent.createChooser(view, "用其他应用打开"))

@@ -22,6 +22,14 @@ enum DownloadProfile {
   final String label;
 }
 
+enum ImageSaveTarget {
+  gallery('系统图库'),
+  downloads('下载目录');
+
+  const ImageSaveTarget(this.label);
+  final String label;
+}
+
 class DownloadRules {
   final bool enabled;
   final Map<StorageKind, int> limits;
@@ -77,6 +85,7 @@ class StorageSettings {
   final String? downloadDirectory;
   final String? downloadDirectoryLabel;
   final bool askSaveLocation;
+  final ImageSaveTarget imageSaveTarget;
 
   const StorageSettings({
     this.maxCacheBytes = 1024 * storageMiB,
@@ -94,6 +103,7 @@ class StorageSettings {
     this.downloadDirectory,
     this.downloadDirectoryLabel,
     this.askSaveLocation = false,
+    this.imageSaveTarget = ImageSaveTarget.gallery,
   });
 
   ChatStoragePolicy policy(StorageChatType type) =>
@@ -116,6 +126,7 @@ class StorageSettings {
     String? downloadDirectoryLabel,
     bool resetDirectory = false,
     bool? askSaveLocation,
+    ImageSaveTarget? imageSaveTarget,
   }) => StorageSettings(
     maxCacheBytes: maxCacheBytes ?? this.maxCacheBytes,
     policies: policies ?? this.policies,
@@ -129,6 +140,7 @@ class StorageSettings {
         ? null
         : downloadDirectoryLabel ?? this.downloadDirectoryLabel,
     askSaveLocation: askSaveLocation ?? this.askSaveLocation,
+    imageSaveTarget: imageSaveTarget ?? this.imageSaveTarget,
   );
 
   Map<String, dynamic> toJson() => {
@@ -145,6 +157,7 @@ class StorageSettings {
     'directory': downloadDirectory,
     'directoryLabel': downloadDirectoryLabel,
     'askSaveLocation': askSaveLocation,
+    'imageSaveTarget': imageSaveTarget.name,
   };
   factory StorageSettings.fromJson(Map<String, dynamic> json) {
     const defaults = StorageSettings();
@@ -196,6 +209,11 @@ class StorageSettings {
       downloadDirectory: json['directory'] as String?,
       downloadDirectoryLabel: json['directoryLabel'] as String?,
       askSaveLocation: json['askSaveLocation'] == true,
+      imageSaveTarget:
+          ImageSaveTarget.values
+              .where((target) => target.name == json['imageSaveTarget'])
+              .firstOrNull ??
+          ImageSaveTarget.gallery,
     );
   }
 }

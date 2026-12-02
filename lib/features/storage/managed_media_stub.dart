@@ -5,6 +5,12 @@ import 'storage_models.dart';
 
 Future<void> clearManagedMediaAccount(String account) async {}
 
+Future<String?> cachedManagedMediaPath({
+  required String account,
+  required String key,
+  required String filename,
+}) async => null;
+
 Future<PreparedMediaSource> prepareManagedMedia({
   required String account,
   required String key,

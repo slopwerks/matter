@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 const _storage = MethodChannel('moe.aks.matter/storage');
 bool get supportsPersistentDownloadDirectory => !Platform.isIOS;
+bool get supportsImageGallerySave => Platform.isAndroid || Platform.isIOS;
 
 Future<({String path, String label})?> chooseDownloadDirectory() async {
   if (Platform.isAndroid) {

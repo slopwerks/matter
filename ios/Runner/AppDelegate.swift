@@ -336,7 +336,15 @@ import UniformTypeIdentifiers
       return
     }
     let document = UIDocumentInteractionController(url: file)
-    document.uti = "net.daringfireball.markdown"
+    if let mimeType = values["mimeType"] as? String,
+      !mimeType.isEmpty,
+      mimeType != "application/octet-stream",
+      let type = UTType(mimeType: mimeType) {
+      document.uti = type.identifier
+    } else if !file.pathExtension.isEmpty,
+      let type = UTType(filenameExtension: file.pathExtension) {
+      document.uti = type.identifier
+    }
     openFileController = document
     result(document.presentOpenInMenu(
       from: CGRect(x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 1, height: 1),

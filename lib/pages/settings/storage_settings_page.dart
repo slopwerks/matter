@@ -71,6 +71,53 @@ class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
     );
   }
 
+  Future<void> _pickImageSaveTarget(StorageSettings settings) async {
+    final selected = await showModalBottomSheet<ImageSaveTarget>(
+      context: context,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Text(
+                  '图片保存位置',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              RadioGroup<ImageSaveTarget>(
+                groupValue: settings.imageSaveTarget,
+                onChanged: (value) => Navigator.pop(context, value),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final target in ImageSaveTarget.values)
+                      RadioListTile<ImageSaveTarget>(
+                        value: target,
+                        title: Text(target.label),
+                        subtitle: Text(
+                          target == ImageSaveTarget.gallery
+                              ? '保存到系统相册（图库），便于在相册中查看'
+                              : '保存到文件下载目录，保留原始文件',
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (selected != null && selected != settings.imageSaveTarget && mounted) {
+      await _save(settings.copyWith(imageSaveTarget: selected));
+    }
+  }
+
   Widget _body(StorageSettings settings) => ListView(
     padding: EdgeInsets.fromLTRB(
       16,
@@ -146,6 +193,15 @@ class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
                     ? null
                     : (value) =>
                           _save(settings.copyWith(askSaveLocation: value)),
+              ),
+            if (supportsImageGallerySave)
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('图片保存位置'),
+                subtitle: Text(settings.imageSaveTarget.label),
+                trailing: const Icon(Icons.unfold_more),
+                enabled: !_saving,
+                onTap: _saving ? null : () => _pickImageSaveTarget(settings),
               ),
           ],
         ),
