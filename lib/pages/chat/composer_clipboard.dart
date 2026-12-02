@@ -9,17 +9,33 @@ import 'package:pasteboard/pasteboard.dart';
 import 'attachment_media_utils.dart';
 
 const _clipboardChannel = MethodChannel('moe.aks.matter/clipboard');
+var _clipboardBatch = 0;
+var _imeSequence = 0;
 
-Future<List<XFile>> readClipboardAttachments() async {
+Future<List<XFile>> readClipboardAttachments({
+  ValueChanged<String>? onWarning,
+}) async {
   if (!kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS)) {
     try {
-      final items = await _clipboardChannel.invokeListMethod<dynamic>(
+      final response = await _clipboardChannel.invokeMethod<dynamic>(
         'readFiles',
       );
+      // iOS and complete Android reads retain the list response. Android partial
+      // success carries both readable files and explicit-source read warnings.
+      final items = response is Map
+          ? response['files'] as List?
+          : response as List?;
+      if (response is Map) {
+        final warnings = (response['warnings'] as List?)?.cast<String>();
+        if (warnings != null && warnings.isNotEmpty) {
+          onWarning?.call('部分附件未能粘贴：${warnings.join('；')}');
+        }
+      }
       if (items != null && items.isNotEmpty) {
         final files = <XFile>[];
+        final batch = _clipboardBatch++;
         for (final (index, item) in items.indexed) {
           final values = Map<String, dynamic>.from(item as Map);
           final bytes = values['bytes'] as Uint8List;
@@ -30,7 +46,8 @@ Future<List<XFile>> readClipboardAttachments() async {
             nativeMime == null ||
                     nativeMime.isEmpty ||
                     nativeMime.toLowerCase() == 'application/octet-stream'
-                ? lookupMimeType('', headerBytes: bytes)
+                ? lookupMimeType('', headerBytes: bytes) ??
+                      detectImageMime(bytes)
                 : nativeMime,
           );
           final extension = mime == null ? null : extensionFromMime(mime);
@@ -44,7 +61,7 @@ Future<List<XFile>> readClipboardAttachments() async {
             XFile.fromData(
               bytes,
               name: name,
-              path: 'clipboard_${index}_$name',
+              path: 'clipboard_${batch}_${index}_$name',
               mimeType: mime,
             ),
           );
@@ -91,6 +108,36 @@ Future<List<XFile>> readClipboardAttachments() async {
   }
   final image = await _readClipboardImage();
   return image == null ? const [] : [image];
+}
+
+/// Converts image content the on-screen keyboard inserted into an attachment.
+///
+/// The engine forwards the full bytes plus a content URI; non-image content is
+/// rejected so the composer never stages something it cannot send.
+List<XFile> insertedContentFiles(KeyboardInsertedContent content) {
+  final nativeMime = content.mimeType.trim();
+  final bytes = content.data;
+  final declared =
+      nativeMime.isEmpty ||
+          nativeMime.toLowerCase() == 'application/octet-stream'
+      ? (bytes == null
+            ? null
+            : lookupMimeType('', headerBytes: bytes) ?? detectImageMime(bytes))
+      : nativeMime;
+  final mime = resolveAttachmentMime(content.uri, declared);
+  if (classifyAttachmentMime(mime) != AttachmentMediaKind.image ||
+      mime == null ||
+      bytes == null ||
+      bytes.isEmpty) {
+    return const [];
+  }
+  if (bytes.length > attachmentMaxBufferedBytes) {
+    throw StateError('图片超过 64MB 限制');
+  }
+  // A counter, not a timestamp: two images inserted in the same millisecond
+  // used to share a cache key in [AttachmentMediaDraft].
+  final name = 'ime_${_imeSequence++}.${attachmentImageExtension(mime)}';
+  return [XFile.fromData(bytes, name: name, path: name, mimeType: mime)];
 }
 
 Future<XFile?> _readClipboardImage() async {

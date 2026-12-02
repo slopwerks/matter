@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:matter/pages/chat/attachment_media_utils.dart';
+import 'package:matter/pages/chat/attachment_media_draft.dart';
 import 'package:matter/pages/chat/composer_clipboard.dart';
 
 void main() {
@@ -112,6 +114,166 @@ void main() {
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     );
   });
+
+  test('keyboard image content becomes a staged image attachment', () {
+    final files = insertedContentFiles(
+      KeyboardInsertedContent(
+        mimeType: 'image/png',
+        uri: 'content://com.keyboard/image/1',
+        data: Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+      ),
+    );
+    expect(files, hasLength(1));
+    expect(files.single.mimeType, 'image/png');
+    expect(files.single.name, endsWith('.png'));
+  });
+
+  test('keyboard images inserted back to back get distinct identities', () {
+    XFile insert(int byte) => insertedContentFiles(
+      KeyboardInsertedContent(
+        mimeType: 'image/png',
+        uri: 'content://com.keyboard/image/$byte',
+        data: Uint8List.fromList([byte]),
+      ),
+    ).single;
+
+    expect(insert(1).path, isNot(insert(2).path));
+  });
+
+  test('keyboard images with octet-stream still detect their type', () {
+    final files = insertedContentFiles(
+      KeyboardInsertedContent(
+        mimeType: 'application/octet-stream',
+        uri: 'content://com.keyboard/image/3',
+        data: Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+      ),
+    );
+    expect(files.single.mimeType, 'image/png');
+  });
+
+  for (final format in ['webp', 'heic', 'avif']) {
+    final header = Uint8List.fromList(
+      format == 'webp'
+          ? [...'RIFF'.codeUnits, 0, 0, 0, 0, ...'WEBP'.codeUnits]
+          : [0, 0, 0, 24, ...'ftyp'.codeUnits, ...format.codeUnits],
+    );
+    test(
+      'generic native and keyboard MIME detects $format without a filename',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        messenger.setMockMethodCallHandler(
+          native,
+          (_) async => [
+            {
+              'name': 'clipboard_image',
+              'mime': 'application/octet-stream',
+              'bytes': header,
+            },
+          ],
+        );
+        final files = await readClipboardAttachments();
+        expect(files.single.mimeType, 'image/$format');
+        final ime = insertedContentFiles(
+          KeyboardInsertedContent(
+            mimeType: 'application/octet-stream',
+            uri: 'content://keyboard/1',
+            data: header,
+          ),
+        );
+        expect(ime.single.mimeType, 'image/$format');
+      },
+    );
+  }
+
+  test('keyboard text and dataless content stage nothing', () {
+    expect(
+      insertedContentFiles(
+        KeyboardInsertedContent(
+          mimeType: 'text/plain',
+          uri: 'content://com.keyboard/text/1',
+          data: Uint8List.fromList([104, 105]),
+        ),
+      ),
+      isEmpty,
+    );
+    expect(
+      insertedContentFiles(
+        KeyboardInsertedContent(
+          mimeType: 'image/png',
+          uri: 'content://com.keyboard/image/2',
+        ),
+      ),
+      isEmpty,
+    );
+  });
+
+  test('android data-URI paste infers MIME and extension', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    messenger.setMockMethodCallHandler(
+      native,
+      (_) async => [
+        {
+          'name': 'clipboard_image',
+          'mime': null,
+          'bytes': Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+        },
+      ],
+    );
+    final files = await readClipboardAttachments();
+    expect(files.single.mimeType, 'image/png');
+    expect(files.single.name, endsWith('.png'));
+    expect(files.single.name, contains('clipboard_image'));
+  });
+
+  test('successive native reads have distinct cache identities', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    var reads = 0;
+    messenger.setMockMethodCallHandler(
+      native,
+      (_) async => [
+        {
+          'name': 'clipboard_image',
+          'mime': 'image/png',
+          'bytes': Uint8List.fromList([++reads]),
+        },
+      ],
+    );
+    final first = (await readClipboardAttachments()).single;
+    final second = (await readClipboardAttachments()).single;
+    expect(first.path, isNot(second.path));
+    final draft = AttachmentMediaDraft();
+    addTearDown(draft.dispose);
+    draft.addItems([draft.forFile(first), draft.forFile(second)]);
+    expect(draft.selected, hasLength(2));
+    expect(await draft.selected.last.file!.readAsBytes(), [2]);
+    expect(await first.readAsBytes(), [1]);
+    expect(await second.readAsBytes(), [2]);
+  });
+
+  test(
+    'partial native response keeps files and forwards the warning',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      messenger.setMockMethodCallHandler(
+        native,
+        (_) async => {
+          'files': [
+            {
+              'name': 'a.png',
+              'mime': 'image/png',
+              'bytes': Uint8List.fromList([1]),
+            },
+          ],
+          'warnings': ['无法读取第二个文件'],
+        },
+      );
+      final warnings = <String>[];
+      final files = await readClipboardAttachments(onWarning: warnings.add);
+      expect(await files.single.readAsBytes(), [1]);
+      expect(files.single.mimeType, 'image/png');
+      expect(warnings.single, contains('无法读取第二个文件'));
+    },
+  );
 
   test('same-named native files keep distinct identities', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;

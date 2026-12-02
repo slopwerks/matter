@@ -19,6 +19,7 @@ class ComposerTextField extends StatelessWidget {
     required this.readOnly,
     required this.onTap,
     this.onPaste,
+    this.onContentInserted,
   });
 
   final TextEditingController controller;
@@ -27,7 +28,11 @@ class ComposerTextField extends StatelessWidget {
   final bool compact;
   final bool readOnly;
   final VoidCallback onTap;
-  final VoidCallback? onPaste;
+  final ValueChanged<EditableTextState>? onPaste;
+
+  /// Receives images inserted through the on-screen keyboard (IME stickers,
+  /// GIF panels and clipboard history).
+  final ValueChanged<KeyboardInsertedContent>? onContentInserted;
 
   @override
   Widget build(BuildContext context) {
@@ -67,12 +72,17 @@ class ComposerTextField extends StatelessWidget {
             controller: controller,
             focusNode: focusNode,
             readOnly: readOnly,
+            contentInsertionConfiguration: onContentInserted == null
+                ? null
+                : ContentInsertionConfiguration(
+                    onContentInserted: onContentInserted!,
+                  ),
             textAlignVertical: TextAlignVertical.center,
             contextMenuBuilder: (context, editable) =>
                 markdownSelectionContextMenuBuilder(
                   context,
                   editable,
-                  onPaste: onPaste,
+                  onPaste: onPaste == null ? null : () => onPaste!(editable),
                 ),
             style: Theme.of(context).textTheme.bodyLarge,
             cursorColor: colors.accent,
