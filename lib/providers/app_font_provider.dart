@@ -529,6 +529,7 @@ Future<({String path, String label})?> _pickFontFile(String basename) async {
           'font/collection',
           'application/x-font-ttf',
         ],
+        uniformTypeIdentifiers: <String>['public.font'],
       ),
     ],
   );

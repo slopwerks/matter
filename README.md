@@ -26,13 +26,19 @@ Video and audio playback use media_kit. Linux builds need the libmpv and libepox
 sudo apt install libmpv-dev libepoxy-dev
 ```
 
+On Fedora:
+
+```bash
+sudo dnf install mpv-devel libepoxy-devel
+```
+
 The installed application also needs the corresponding shared libraries at runtime; Linux distribution packages must declare them as dependencies or bundle them.
 
 Audio attachment waveforms are extracted on demand from verified local files. Android and iOS use their system audio decoders. Desktop extraction uses `ffmpeg` and `ffprobe` from `PATH`; without them, audio remains playable with a neutral seek line rather than a fabricated waveform. Extraction runs in bounded buffers and is cancelled before its temporary file is removed.
 
 On native platforms, ordinary HTTP audio is downloaded to an account-scoped spool and served to the player over a random loopback URL, so playable data can arrive before the download finishes even when the origin does not support Range requests. Completed audio files are reused across track changes and app restarts in a 256 MiB LRU cache; active playback and waveform extraction pin their files. Switching accounts or signing out invalidates the old account's files and removes them once its readers exit. Encrypted audio is only published after complete download, decryption and integrity verification. Waveform extraction waits for a complete local file and never delays switching to the next track. Web retains its existing Blob preparation path.
 
-### macOS/iOS Specific notes
+### macOS/iOS specific notes
 
 If you are building on a macOS 27 host:
 - <del>Flutter 3.47.0 or higher is required due to [this Flutter issue](https://github.com/flutter/flutter/issues/188461).</del> No longer an extra requirement since the project's own Flutter dependency is now higher.
@@ -40,8 +46,21 @@ If you are building on a macOS 27 host:
 
 #### macOS
 
+Provisioning is not required in the current setup since [the data protection keychain](https://developer.apple.com/documentation/security/ksecusedataprotectionkeychain) is not used.
+
 While the app's main executable is universal by default for release builds (unless you have `--enable-macos-arm64-only` in your Flutter config), the Rust component is only built for the current arch. For a proper universal build, you will need to cross-compile and `lipo` the builds manually.
 
 #### iOS
 
 When building for iOS, you most likely need to set up your own provisioning for any form of deployment beyond a simulator. A free Developer ID would suffice for deploying to your physical device, but requires rebuilding once a week.
+
+### Windows specific notes
+
+`flutter_rust_bridge_codegen` uses `cargo-expand` underlyingly, which currently has issues when a stable version of Cargo folds the invocation into argfiles. This affects Windows in particular due to a much smaller `ARG_MAX` compared with *nix.
+
+[A PR has been made](https://github.com/dtolnay/cargo-expand/pull/266), but for a temporary workaround, either use a Nightly Rust toolchain, or set the `RUSTC_BOOTSTRAP` environment variable. In PowerShell:
+
+```powershell
+$env:RUSTC_BOOTSTRAP=1
+flutter_rust_bridge_codegen.exe generate
+```

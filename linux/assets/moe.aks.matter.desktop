@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.5
+Name=Matter
+Exec=matter
+Terminal=false
+Type=Application
+StartupWMClass=moe.aks.matter
+Icon=matter
+Categories=Network;InstantMessaging;
+SingleMainWindow=true
