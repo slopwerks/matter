@@ -9,6 +9,7 @@ import 'package:pasteboard/pasteboard.dart';
 import 'attachment_media_utils.dart';
 
 const _clipboardChannel = MethodChannel('moe.aks.matter/clipboard');
+var _clipboardBatch = 0;
 
 Future<List<XFile>> readClipboardAttachments() async {
   if (!kIsWeb &&
@@ -20,6 +21,7 @@ Future<List<XFile>> readClipboardAttachments() async {
       );
       if (items != null && items.isNotEmpty) {
         final files = <XFile>[];
+        final batch = _clipboardBatch++;
         for (final (index, item) in items.indexed) {
           final values = Map<String, dynamic>.from(item as Map);
           final bytes = values['bytes'] as Uint8List;
@@ -44,7 +46,7 @@ Future<List<XFile>> readClipboardAttachments() async {
             XFile.fromData(
               bytes,
               name: name,
-              path: 'clipboard_${index}_$name',
+              path: 'clipboard_${batch}_${index}_$name',
               mimeType: mime,
             ),
           );

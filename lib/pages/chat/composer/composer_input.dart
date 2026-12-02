@@ -327,7 +327,10 @@ class MessageInputState extends ConsumerState<MessageInput> {
   bool get _expandedComposer =>
       !context.isMaterial && MediaQuery.sizeOf(context).width >= 600;
 
-  Future<void> _pasteClipboard(SelectionChangedCause cause) async {
+  Future<void> _pasteClipboard(
+    SelectionChangedCause cause, {
+    EditableTextState? editable,
+  }) async {
     if (_readingClipboard ||
         _tools.attachmentsOpen ||
         _draftController.isSourceLoading) {
@@ -343,9 +346,10 @@ class MessageInputState extends ConsumerState<MessageInput> {
       if (files.isNotEmpty) {
         await previewExternalFiles(files, waitForInlineRelease: false);
       } else {
-        final editable = _focusNode.context
-            ?.findAncestorStateOfType<EditableTextState>();
-        await editable?.pasteText(cause);
+        final target =
+            editable ??
+            _focusNode.context?.findAncestorStateOfType<EditableTextState>();
+        await target?.pasteText(cause);
       }
     } catch (error) {
       if (mounted) {
@@ -807,10 +811,13 @@ class MessageInputState extends ConsumerState<MessageInput> {
                       expanded: expanded,
                       compact: desktop,
                       readOnly: editingSourceLoading,
-                      onPaste: () {
+                      onPaste: (editable) {
                         ContextMenuController.removeAny();
                         unawaited(
-                          _pasteClipboard(SelectionChangedCause.toolbar),
+                          _pasteClipboard(
+                            SelectionChangedCause.toolbar,
+                            editable: editable,
+                          ),
                         );
                       },
                       onContentInserted: _stageImeContent,

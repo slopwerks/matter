@@ -305,6 +305,8 @@ class AttachmentPickerState extends State<AttachmentPicker> {
     if (onPaste == null || _pasting || _sender.isSending || _isPickingFiles) {
       return;
     }
+    FocusManager.instance.primaryFocus?.unfocus();
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
     setState(() => _pasting = true);
     try {
       final files = await onPaste();
@@ -612,12 +614,6 @@ class AttachmentPickerState extends State<AttachmentPicker> {
   }
 
   void _selectTab(AttachmentTab tab) {
-    if (tab == AttachmentTab.clipboard) {
-      FocusManager.instance.primaryFocus?.unfocus();
-      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-      unawaited(_pasteFromClipboard());
-      return;
-    }
     if (tab == AttachmentTab.file) {
       FocusManager.instance.primaryFocus?.unfocus();
       SystemChannels.textInput.invokeMethod<void>('TextInput.hide');

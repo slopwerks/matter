@@ -22,16 +22,16 @@ class ClipboardBridge(activity: Activity, messenger: BinaryMessenger) {
             try {
                 val manager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = manager.primaryClip
-                val sources = (0 until (clip?.itemCount ?: 0))
+                val items = (0 until (clip?.itemCount ?: 0))
                     .mapNotNull { clip?.getItemAt(it) }
-                    .flatMap {
-                        ClipboardSources.candidates(
-                            it.uri?.toString(),
-                            it.text?.toString(),
-                            it.htmlText,
-                        )
-                    }
-                    .distinct()
+                val hasExplicitUri = items.any { it.uri != null }
+                val sources = items.flatMap {
+                    ClipboardSources.candidates(
+                        it.uri?.toString(),
+                        it.text?.toString(),
+                        it.htmlText,
+                    )
+                }.distinct()
                 if (sources.isEmpty()) {
                     result.success(emptyList<Map<String, Any?>>())
                     return@setMethodCallHandler
@@ -61,7 +61,9 @@ class ClipboardBridge(activity: Activity, messenger: BinaryMessenger) {
                                 failures.add(error.message ?: "无法读取剪贴板文件")
                             }
                         }
-                        require(files.isNotEmpty()) { failures.first() }
+                        // Guesses from text/HTML must not block plain-text paste.
+                        // Explicit file attachments still report permission/read failures.
+                        require(files.isNotEmpty() || !hasExplicitUri) { failures.first() }
                         activity.runOnUiThread { result.success(files) }
                     } catch (error: Exception) {
                         activity.runOnUiThread { result.error("clipboard_read_failed", error.message, null) }

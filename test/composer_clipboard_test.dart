@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:matter/pages/chat/attachment_media_utils.dart';
+import 'package:matter/pages/chat/attachment_media_draft.dart';
 import 'package:matter/pages/chat/composer_clipboard.dart';
 
 void main() {
@@ -164,6 +165,31 @@ void main() {
     expect(files.single.mimeType, 'image/png');
     expect(files.single.name, endsWith('.png'));
     expect(files.single.name, contains('clipboard_image'));
+  });
+
+  test('successive native reads have distinct cache identities', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    var reads = 0;
+    messenger.setMockMethodCallHandler(
+      native,
+      (_) async => [
+        {
+          'name': 'clipboard_image',
+          'mime': 'image/png',
+          'bytes': Uint8List.fromList([++reads]),
+        },
+      ],
+    );
+    final first = (await readClipboardAttachments()).single;
+    final second = (await readClipboardAttachments()).single;
+    expect(first.path, isNot(second.path));
+    final draft = AttachmentMediaDraft();
+    addTearDown(draft.dispose);
+    draft.addItems([draft.forFile(first), draft.forFile(second)]);
+    expect(draft.selected, hasLength(2));
+    expect(await draft.selected.last.file!.readAsBytes(), [2]);
+    expect(await first.readAsBytes(), [1]);
+    expect(await second.readAsBytes(), [2]);
   });
 
   test('same-named native files keep distinct identities', () async {

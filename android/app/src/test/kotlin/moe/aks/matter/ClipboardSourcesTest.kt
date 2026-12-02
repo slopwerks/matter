@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class ClipboardSourcesTest {
     @Test
@@ -21,13 +22,31 @@ class ClipboardSourcesTest {
     @Test
     fun readsUriAndPathFromPlainText() {
         assertEquals(
-            listOf("/storage/emulated/0/Download/pic.jpg"),
+            emptyList<String>(),
             ClipboardSources.candidates(null, "  /storage/emulated/0/Download/pic.jpg  ", null),
         )
         assertEquals(
             listOf("content://a/1", "content://a/2"),
             ClipboardSources.candidates(null, "content://a/1\ncontent://a/2", null),
         )
+    }
+
+    @Test
+    fun slashCommandsAndCodeStayPlainText() {
+        for (text in listOf("/me", "/shrug", "call /api/messages now", "/api/messages")) {
+            assertTrue(text, ClipboardSources.candidates(null, text, null).isEmpty())
+        }
+    }
+
+    @Test
+    fun readsExistingPathWithSpacesWithoutSplittingWords() {
+        val file = File.createTempFile("clipboard photo ", ".png")
+        try {
+            assertEquals(listOf(file.path), ClipboardSources.candidates(null, file.path, null))
+            assertTrue(ClipboardSources.candidates(null, "send ${file.path}", null).isEmpty())
+        } finally {
+            file.delete()
+        }
     }
 
     @Test

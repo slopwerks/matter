@@ -1,5 +1,7 @@
 package moe.aks.matter
 
+import java.io.File
+
 /**
  * Turns one clipboard item's flavors into candidate file sources.
  *
@@ -29,8 +31,14 @@ internal object ClipboardSources {
         val found = LinkedHashSet<String>()
         addSource(found, uri)
         if (text != null) {
+            // Paths may contain spaces. Only infer whole, readable local files;
+            // slash commands and path fragments in prose are ordinary text.
+            text.lineSequence().map { it.trim() }.filter { it.startsWith("/") }
+                .filter { File(it).isFile && File(it).canRead() }
+                .forEach { found.add(it) }
             // Some apps put several URIs in one plain-text item.
-            text.split(whitespace).forEach { addSource(found, it) }
+            text.split(whitespace).filterNot { it.startsWith("/") }
+                .forEach { addSource(found, it) }
         }
         if (html != null) {
             imageTagPattern.findAll(html).forEach { match ->

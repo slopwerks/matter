@@ -13,6 +13,8 @@ import 'package:matter/src/rust/frb_generated.dart';
 import 'package:matter/theme/material_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'helpers/neu_test_theme.dart';
+
 const _key = (roomId: '!room:example.org', userId: '@me:example.org');
 const _clipboard = MethodChannel('moe.aks.matter/clipboard');
 final _pixels = Uint8List.fromList(
@@ -121,6 +123,33 @@ void main() {
     expect(find.text('粘贴'), findsNothing);
     expect(find.text('地址'), findsOneWidget);
   });
+
+  for (final material in [false, true]) {
+    testWidgets('paste dock invokes its own callback (material=$material)', (
+      tester,
+    ) async {
+      var pastes = 0;
+      final tabs = <AttachmentTab>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: neuTestTheme(material: material),
+          home: Scaffold(
+            body: AttachmentTabBar(
+              tab: AttachmentTab.media,
+              isFileBusy: false,
+              onPaste: () => pastes++,
+              onTabChanged: tabs.add,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('粘贴'));
+      expect(pastes, 1);
+      expect(tabs, isEmpty);
+      await tester.tap(find.text('图片'));
+      expect(tabs, [AttachmentTab.media]);
+    });
+  }
 
   testWidgets('panel paste stages the clipboard image and keeps the panel', (
     tester,

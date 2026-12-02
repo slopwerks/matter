@@ -28,7 +28,7 @@ class ComposerTextField extends StatelessWidget {
   final bool compact;
   final bool readOnly;
   final VoidCallback onTap;
-  final VoidCallback? onPaste;
+  final ValueChanged<EditableTextState>? onPaste;
 
   /// Receives images inserted through the on-screen keyboard (IME stickers,
   /// GIF panels and clipboard history).
@@ -82,7 +82,7 @@ class ComposerTextField extends StatelessWidget {
                 markdownSelectionContextMenuBuilder(
                   context,
                   editable,
-                  onPaste: onPaste,
+                  onPaste: onPaste == null ? null : () => onPaste!(editable),
                 ),
             style: Theme.of(context).textTheme.bodyLarge,
             cursorColor: colors.accent,

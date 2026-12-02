@@ -49,6 +49,14 @@ class AttachmentTabBar extends StatelessWidget {
     // [AttachmentTab.clipboard] is an action, so the dock keeps its previous
     // selection instead of asserting on an index that has no destination.
     final selectedIndex = items.indexWhere((item) => item.tab == tab);
+    void select(_TabItem item) {
+      if (item.tab == AttachmentTab.clipboard) {
+        onPaste?.call();
+      } else {
+        onTabChanged?.call(item.tab);
+      }
+    }
+
     if (context.isMaterial) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
@@ -68,7 +76,7 @@ class AttachmentTabBar extends StatelessWidget {
                 selectedIndex: selectedIndex < 0 ? 0 : selectedIndex,
                 onDestinationSelected: onTabChanged == null
                     ? null
-                    : (index) => onTabChanged!(items[index].tab),
+                    : (index) => select(items[index]),
                 destinations: [
                   for (final item in items)
                     NavigationDestination(
@@ -104,9 +112,7 @@ class AttachmentTabBar extends StatelessWidget {
                   item: item,
                   selected: tab == item.tab,
                   busy: item.tab == AttachmentTab.file && isFileBusy,
-                  onTap: onTabChanged == null
-                      ? null
-                      : () => onTabChanged!(item.tab),
+                  onTap: onTabChanged == null ? null : () => select(item),
                 ),
             ],
           ),
