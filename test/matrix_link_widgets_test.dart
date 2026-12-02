@@ -433,4 +433,92 @@ void main() {
       expect(find.byType(LinkPreviewCard), findsNothing);
     },
   );
+
+  testWidgets(
+    'hover overlay anchors in root overlay coordinates despite scoped pane MediaQuery',
+    (tester) async {
+      MatrixLinkPreviewRepository.clearCache();
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await tester.binding.setSurfaceSize(const Size(1200, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final container = ProviderContainer(
+        overrides: [
+          activeUserIdProvider.overrideWith(
+            () => _FixedAccount('@me:example.org'),
+          ),
+          interactionModeProvider.overrideWith(
+            () => _FixedMode(InteractionMode.auto),
+          ),
+          allChatRoomsProvider.overrideWith(
+            (_) async => [_chatRoom(id: '!pane:example.org', name: '分栏群聊')],
+          ),
+          spacesProvider.overrideWith((_) async => const <rust.Space>[]),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(allChatRoomsProvider.future);
+      await container.read(spacesProvider.future);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildMaterialTheme(Brightness.light),
+            home: Scaffold(
+              body: Row(
+                children: [
+                  const SizedBox(width: 480),
+                  SizedBox(
+                    width: 720,
+                    child: MediaQuery(
+                      // Simulates DesktopSplitView / MaxContentWidth scoped MediaQuery
+                      data: const MediaQueryData(size: Size(360, 800)),
+                      child: Align(
+                        alignment: Alignment.topRight,
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: TimelineTextBubble(
+                            message: _textMessage(
+                              id: r'$m9',
+                              content: 'https://matrix.to/#/!pane:example.org',
+                            ),
+                            roomId: '!current:example.org',
+                            isMe: true,
+                            isFirst: true,
+                            isLast: true,
+                            formattedBody: null,
+                            mentionDisplayNames: const {},
+                            onMentionTap: (_) {},
+                            messageIndex: const {},
+                            metadata: const Text('15:30'),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final card = find.byType(MatrixLinkCard);
+      final cardRect = tester.getRect(card);
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+      await gesture.moveTo(cardRect.center);
+      await tester.pump(const Duration(milliseconds: 350));
+
+      final hoverButton = find.text('进入群聊');
+      expect(hoverButton, findsOneWidget);
+      final hoverRect = tester.getRect(hoverButton);
+      expect(hoverRect.left, greaterThan(700));
+      expect(hoverRect.right, lessThanOrEqualTo(1200));
+    },
+  );
 }

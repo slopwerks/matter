@@ -432,49 +432,64 @@ class _MatrixLinkInteractionState extends ConsumerState<MatrixLinkInteraction> {
     final renderBox = context.findRenderObject() as RenderBox?;
     if (overlay == null || renderBox == null || !renderBox.hasSize) return;
 
-    final anchorOrigin = renderBox.localToGlobal(Offset.zero);
-    final anchorSize = renderBox.size;
-    final screenSize = MediaQuery.sizeOf(context);
+    final overlayBox = overlay.context.findRenderObject() as RenderBox?;
+    final anchorRect =
+        renderBox.localToGlobal(Offset.zero, ancestor: overlayBox) &
+        renderBox.size;
     const cardWidth = 304.0;
     const estimatedHeight = 168.0;
     const margin = 12.0;
 
-    final left = anchorOrigin.dx
-        .clamp(margin, math.max(margin, screenSize.width - cardWidth - margin))
-        .toDouble();
-    final showBelow =
-        anchorOrigin.dy + anchorSize.height + 8 + estimatedHeight <=
-        screenSize.height - margin;
-    final top = showBelow
-        ? anchorOrigin.dy + anchorSize.height + 8
-        : math.max(margin, anchorOrigin.dy - estimatedHeight - 8);
-
     late OverlayEntry entry;
     entry = OverlayEntry(
-      builder: (overlayContext) => Positioned(
-        left: left,
-        top: top,
-        width: cardWidth,
-        child: MouseRegion(
-          onEnter: (_) {
-            _pointerInOverlay = true;
-            _hoverCloseTimer?.cancel();
-          },
-          onExit: (_) {
-            _pointerInOverlay = false;
-            _scheduleCloseHover();
-          },
-          child: _MatrixHoverPreviewCard(
-            target: widget.target,
-            membersById: widget.membersById,
-            messageIndex: widget.messageIndex,
-            mentionDisplayNames: widget.mentionDisplayNames,
-            onPrimaryAction: () {
-              _removeHoverOverlay();
-              unawaited(_handleTap());
-            },
-          ),
-        ),
+      builder: (overlayContext) => LayoutBuilder(
+        builder: (layoutContext, viewport) {
+          final maxLeft = math.max(
+            margin,
+            viewport.maxWidth - cardWidth - margin,
+          );
+          final preferredLeft =
+              anchorRect.left + cardWidth <= viewport.maxWidth - margin
+              ? anchorRect.left
+              : anchorRect.right - cardWidth;
+          final left = preferredLeft.clamp(margin, maxLeft).toDouble();
+          final showBelow =
+              anchorRect.bottom + 8 + estimatedHeight <=
+              viewport.maxHeight - margin;
+          final top = showBelow
+              ? anchorRect.bottom + 8
+              : math.max(margin, anchorRect.top - estimatedHeight - 8);
+
+          return Stack(
+            children: [
+              Positioned(
+                left: left,
+                top: top,
+                width: cardWidth,
+                child: MouseRegion(
+                  onEnter: (_) {
+                    _pointerInOverlay = true;
+                    _hoverCloseTimer?.cancel();
+                  },
+                  onExit: (_) {
+                    _pointerInOverlay = false;
+                    _scheduleCloseHover();
+                  },
+                  child: _MatrixHoverPreviewCard(
+                    target: widget.target,
+                    membersById: widget.membersById,
+                    messageIndex: widget.messageIndex,
+                    mentionDisplayNames: widget.mentionDisplayNames,
+                    onPrimaryAction: () {
+                      _removeHoverOverlay();
+                      unawaited(_handleTap());
+                    },
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
     overlay.insert(entry);
