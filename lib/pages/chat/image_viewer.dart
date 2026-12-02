@@ -261,7 +261,7 @@ class _ChatImageViewerState extends ConsumerState<ChatImageViewer> {
       final filename = sanitizeAttachmentFilename(
         source.filename ?? 'image.png',
       );
-      final saved = await saveDownloadedFile(
+      final saved = await saveDownloadedImage(
         filename: filename,
         bytes: bytes,
         chooseLocation: saveAs,

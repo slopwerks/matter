@@ -4,6 +4,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../../features/storage/storage_settings.dart';
 import '../../features/storage/storage_locations.dart';
@@ -15,6 +16,27 @@ const _fileSaveChannel = MethodChannel('moe.aks.matter/file_saver');
 Future<bool> openDownloadedFile({
   required String filename,
   required Uint8List bytes,
+  String? mimeType,
+}) => _openFileWith(
+  filename: filename,
+  mimeType: mimeType,
+  populate: (file) => file.writeAsBytes(bytes, flush: true),
+);
+
+Future<bool> openCachedFile({
+  required String path,
+  required String filename,
+  String? mimeType,
+}) => _openFileWith(
+  filename: filename,
+  mimeType: mimeType,
+  populate: (file) => File(path).copy(file.path),
+);
+
+Future<bool> _openFileWith({
+  required String filename,
+  String? mimeType,
+  required Future<void> Function(File file) populate,
 }) async {
   final cache = await getTemporaryDirectory();
   final root = Directory('${cache.path}/matter_open_files');
@@ -22,13 +44,14 @@ Future<bool> openDownloadedFile({
   final directory = await root.createTemp('open-');
   try {
     final file = File('${directory.path}/$filename');
-    await file.writeAsBytes(bytes, flush: true);
+    await populate(file);
     final bool opened;
     if (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS) {
       opened =
           await _fileSaveChannel.invokeMethod<bool>('openFile', {
             'path': file.path,
+            if (mimeType != null && mimeType.isNotEmpty) 'mimeType': mimeType,
           }) ??
           false;
     } else {
@@ -56,6 +79,53 @@ Future<bool> saveDownloadedFile({
   required String filename,
   required Uint8List bytes,
   bool chooseLocation = false,
+}) => _saveFileWith(
+  filename: filename,
+  chooseLocation: chooseLocation,
+  populate: (file) => file.writeAsBytes(bytes, flush: true),
+);
+
+Future<bool> saveCachedFile({
+  required String path,
+  required String filename,
+  bool chooseLocation = false,
+}) => _saveFileWith(
+  filename: filename,
+  chooseLocation: chooseLocation,
+  populate: (file) => File(path).copy(file.path),
+);
+
+Future<bool> saveDownloadedImage({
+  required String filename,
+  required Uint8List bytes,
+  bool chooseLocation = false,
+}) async {
+  if (!chooseLocation && (Platform.isAndroid || Platform.isIOS)) {
+    final settings = await loadStorageSettings();
+    if (settings.imageSaveTarget == ImageSaveTarget.gallery) {
+      final permission = await PhotoManager.requestPermissionExtend();
+      if (!permission.hasAccess) {
+        throw StateError('没有相册访问权限，请在系统设置中允许访问相册');
+      }
+      await PhotoManager.editor.saveImage(
+        bytes,
+        filename: filename,
+        title: filename,
+      );
+      return true;
+    }
+  }
+  return saveDownloadedFile(
+    filename: filename,
+    bytes: bytes,
+    chooseLocation: chooseLocation,
+  );
+}
+
+Future<bool> _saveFileWith({
+  required String filename,
+  required bool chooseLocation,
+  required Future<void> Function(File file) populate,
 }) async {
   final settings = await loadStorageSettings();
   chooseLocation = chooseLocation || settings.askSaveLocation;
@@ -63,7 +133,7 @@ Future<bool> saveDownloadedFile({
     if (chooseLocation) {
       final location = await getSaveLocation(suggestedName: filename);
       if (location == null) return false;
-      await File(location.path).writeAsBytes(bytes, flush: true);
+      await populate(File(location.path));
       return true;
     }
     final directory = settings.downloadDirectory == null
@@ -87,7 +157,7 @@ Future<bool> saveDownloadedFile({
         rethrow;
       }
       try {
-        await file.writeAsBytes(bytes, flush: true);
+        await populate(file);
       } catch (_) {
         await file.delete();
         rethrow;
@@ -103,7 +173,7 @@ Future<bool> saveDownloadedFile({
   await downloadDirectory.create(recursive: true);
   final operationDirectory = await downloadDirectory.createTemp('download-');
   final file = File('${operationDirectory.path}/$filename');
-  await file.writeAsBytes(bytes, flush: true);
+  await populate(file);
   try {
     var directory = settings.downloadDirectory;
     if (Platform.isAndroid && chooseLocation) {

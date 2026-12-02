@@ -27,6 +27,16 @@ Future<File> managedMediaFile(
   );
 }
 
+Future<String?> cachedManagedMediaPath({
+  required String account,
+  required String key,
+  required String filename,
+}) async {
+  final file = await managedMediaFile(account, key, filename);
+  if (!await file.exists() || await file.length() == 0) return null;
+  return file.path;
+}
+
 Future<PreparedMediaSource?> cachedManagedMedia({
   required String account,
   required String key,

@@ -17,6 +17,71 @@ use super::matrix::{
 
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const COPY_BUFFER_SIZE: usize = 64 * 1024;
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(150);
+
+#[frb]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MediaTransferPhase {
+    Downloading,
+    Decrypting,
+}
+
+#[frb]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaTransferProgress {
+    pub phase: MediaTransferPhase,
+    pub received_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
+struct ProgressReporter<'a> {
+    sink: Option<&'a crate::frb_generated::StreamSink<MediaTransferProgress>>,
+    last_emit: Option<Instant>,
+}
+
+impl<'a> ProgressReporter<'a> {
+    fn new(sink: Option<&'a crate::frb_generated::StreamSink<MediaTransferProgress>>) -> Self {
+        Self {
+            sink,
+            last_emit: None,
+        }
+    }
+
+    fn emit(
+        &mut self,
+        phase: MediaTransferPhase,
+        received_bytes: u64,
+        total_bytes: Option<u64>,
+        force: bool,
+    ) {
+        let Some(sink) = self.sink else {
+            return;
+        };
+        let now = Instant::now();
+        if !force
+            && self
+                .last_emit
+                .is_some_and(|last| now.duration_since(last) < PROGRESS_EMIT_INTERVAL)
+        {
+            return;
+        }
+        self.last_emit = Some(now);
+        let _ = sink.add(MediaTransferProgress {
+            phase,
+            received_bytes,
+            total_bytes,
+        });
+    }
+}
+
+fn parse_media_source(media_source_json: &str) -> Result<MediaSource, String> {
+    if media_source_json.starts_with("mxc://") {
+        return Ok(MediaSource::Plain(matrix_sdk::ruma::OwnedMxcUri::from(
+            media_source_json,
+        )));
+    }
+    serde_json::from_str(media_source_json).map_err(|e| format!("Invalid media source: {e}"))
+}
 
 /// A cancellation handle, created before starting an asynchronous
 /// transfer so disposal can cancel even before Rust begins the download.
@@ -102,11 +167,50 @@ pub async fn download_media_source_to_file(
     expected_user_id: String,
     destination: String,
 ) -> Result<(), String> {
+    download_media_source_to_file_impl(
+        transfer,
+        media_source_json,
+        expected_user_id,
+        destination,
+        None,
+        false,
+    )
+    .await
+}
+
+/// Download either a plain or encrypted Matrix media source to a private
+/// temporary file while streaming throttled progress updates.
+#[frb]
+pub async fn download_media_source_to_file_with_progress(
+    transfer: &MediaTransfer,
+    media_source_json: String,
+    expected_user_id: String,
+    destination: String,
+    sink: crate::frb_generated::StreamSink<MediaTransferProgress>,
+) -> Result<(), String> {
+    download_media_source_to_file_impl(
+        transfer,
+        media_source_json,
+        expected_user_id,
+        destination,
+        Some(&sink),
+        true,
+    )
+    .await
+}
+
+async fn download_media_source_to_file_impl(
+    transfer: &MediaTransfer,
+    media_source_json: String,
+    expected_user_id: String,
+    destination: String,
+    progress_sink: Option<&crate::frb_generated::StreamSink<MediaTransferProgress>>,
+    allow_plain: bool,
+) -> Result<(), String> {
     let deadline = Instant::now() + TRANSFER_TIMEOUT;
     check_cancelled(&transfer.cancelled, deadline)?;
-    let source: MediaSource = serde_json::from_str(&media_source_json)
-        .map_err(|e| format!("Invalid media source: {e}"))?;
-    if !matches!(source, MediaSource::Encrypted(_)) {
+    let source = parse_media_source(&media_source_json)?;
+    if !allow_plain && !matches!(source, MediaSource::Encrypted(_)) {
         return Err("Expected encrypted media.".to_string());
     }
     let client = get_client().await.ok_or("No active account.")?;
@@ -124,10 +228,11 @@ pub async fn download_media_source_to_file(
     let parent = Path::new(&destination)
         .parent()
         .ok_or("Missing media directory.")?;
-    let encrypted = NamedTempFile::new_in(parent).map_err(io_error)?;
+    let staged = NamedTempFile::new_in(parent).map_err(io_error)?;
     let mut cancelled = transfer.cancelled.subscribe();
     let mut account_check = tokio::time::interval(Duration::from_millis(250));
-    {
+    let mut reporter = ProgressReporter::new(progress_sink);
+    let received = {
         let download = async {
             let response = http_client
                 .get(url)
@@ -145,8 +250,9 @@ pub async fn download_media_source_to_file(
                 ));
             }
             let expected_length = response.content_length();
+            reporter.emit(MediaTransferPhase::Downloading, 0, expected_length, true);
             let mut received = 0u64;
-            let mut output = tokio::fs::File::from_std(encrypted.reopen().map_err(io_error)?);
+            let mut output = tokio::fs::File::from_std(staged.reopen().map_err(io_error)?);
             let mut stream = response.bytes_stream();
             while let Some(chunk) = stream.next().await {
                 check_cancelled(&transfer.cancelled, deadline)?;
@@ -155,12 +261,24 @@ pub async fn download_media_source_to_file(
                     .checked_add(chunk.len() as u64)
                     .ok_or("Media is too large.")?;
                 output.write_all(&chunk).await.map_err(io_error)?;
+                reporter.emit(
+                    MediaTransferPhase::Downloading,
+                    received,
+                    expected_length,
+                    false,
+                );
             }
             output.flush().await.map_err(io_error)?;
             if expected_length.is_some_and(|expected| expected != received) {
                 return Err("Incomplete media download.".to_string());
             }
-            Ok::<_, String>(())
+            reporter.emit(
+                MediaTransferPhase::Downloading,
+                received,
+                expected_length.or(Some(received)),
+                true,
+            );
+            Ok::<_, String>(received)
         };
         tokio::pin!(download);
         loop {
@@ -174,17 +292,28 @@ pub async fn download_media_source_to_file(
                     return Err("Media transfer timed out. Please retry.".to_string());
                 }
                 _ = account_check.tick() => { reacquire_media_client(&identity).await?; }
-                result = &mut download => { result?; break; }
+                result = &mut download => { break result?; }
             }
         }
-    }
+    };
     reacquire_media_client(&identity).await?;
-    let cancellation = transfer.cancelled.clone();
-    let output = tokio::task::spawn_blocking(move || {
-        decrypt_file(encrypted, source, cancellation, deadline)
-    })
-    .await
-    .map_err(|e| format!("Media decryption worker failed: {e}"))??;
+    let output = match source {
+        MediaSource::Encrypted(_) => {
+            reporter.emit(
+                MediaTransferPhase::Decrypting,
+                received,
+                Some(received),
+                true,
+            );
+            let cancellation = transfer.cancelled.clone();
+            tokio::task::spawn_blocking(move || {
+                decrypt_file(staged, source, cancellation, deadline)
+            })
+            .await
+            .map_err(|e| format!("Media decryption worker failed: {e}"))??
+        }
+        MediaSource::Plain(_) => staged,
+    };
     // Hold this lease only for the final publication, preventing account removal
     // between the identity check and returning the verified file to Flutter.
     let _client = reacquire_media_client(&identity).await?;

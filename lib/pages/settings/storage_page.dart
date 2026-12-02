@@ -13,6 +13,8 @@ import '../../widgets/max_content_width.dart';
 import 'storage_charts.dart';
 import 'storage_chats_page.dart';
 import 'storage_detail_page.dart';
+import 'storage_downloads_page.dart';
+import 'storage_downloads_section.dart';
 import 'storage_overview_card.dart';
 import 'storage_rooms_section.dart';
 import 'storage_section.dart';
@@ -153,6 +155,9 @@ class _StoragePageState extends ConsumerState<StoragePage> {
               ],
             ),
           ],
+          StorageDownloadsSection(
+            onOpenAll: () => _open(const StorageDownloadsPage()),
+          ),
           StorageRoomsSection(
             snapshot: snapshot,
             compact: true,

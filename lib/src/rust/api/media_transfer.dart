@@ -7,7 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `check_cancelled`, `decrypt_file`, `io_error`
+// These functions are ignored because they are not marked as `pub`: `check_cancelled`, `decrypt_file`, `download_media_source_to_file_impl`, `emit`, `io_error`, `new`, `parse_media_source`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ProgressReporter`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Download to a private temporary file using the active account's SDK HTTP
 /// client. The expected user and session instance must still match at publish.
@@ -24,6 +26,21 @@ Future<void> downloadMediaSourceToFile({
   destination: destination,
 );
 
+/// Download either a plain or encrypted Matrix media source to a private
+/// temporary file while streaming throttled progress updates.
+Stream<MediaTransferProgress> downloadMediaSourceToFileWithProgress({
+  required MediaTransfer transfer,
+  required String mediaSourceJson,
+  required String expectedUserId,
+  required String destination,
+}) => RustLib.instance.api
+    .crateApiMediaTransferDownloadMediaSourceToFileWithProgress(
+      transfer: transfer,
+      mediaSourceJson: mediaSourceJson,
+      expectedUserId: expectedUserId,
+      destination: destination,
+    );
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MediaTransfer>>
 abstract class MediaTransfer implements RustOpaqueInterface {
   void cancel();
@@ -33,4 +50,31 @@ abstract class MediaTransfer implements RustOpaqueInterface {
 
   factory MediaTransfer() =>
       RustLib.instance.api.crateApiMediaTransferMediaTransferNew();
+}
+
+enum MediaTransferPhase { downloading, decrypting }
+
+class MediaTransferProgress {
+  final MediaTransferPhase phase;
+  final BigInt receivedBytes;
+  final BigInt? totalBytes;
+
+  const MediaTransferProgress({
+    required this.phase,
+    required this.receivedBytes,
+    this.totalBytes,
+  });
+
+  @override
+  int get hashCode =>
+      phase.hashCode ^ receivedBytes.hashCode ^ totalBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MediaTransferProgress &&
+          runtimeType == other.runtimeType &&
+          phase == other.phase &&
+          receivedBytes == other.receivedBytes &&
+          totalBytes == other.totalBytes;
 }

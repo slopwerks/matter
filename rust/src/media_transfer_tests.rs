@@ -131,3 +131,14 @@ async fn cancellation_before_start_does_not_require_an_account_or_create_files()
     .unwrap_err();
     assert!(error.contains("cancelled"));
 }
+
+#[test]
+fn parses_plain_mxc_and_json_media_sources() {
+    let plain = parse_media_source("mxc://example.org/abc").unwrap();
+    assert!(matches!(plain, MediaSource::Plain(_)));
+
+    let json_plain = parse_media_source(r#"{"url":"mxc://example.org/abc"}"#).unwrap();
+    assert!(matches!(json_plain, MediaSource::Plain(_)));
+
+    assert!(parse_media_source("invalid").is_err());
+}
