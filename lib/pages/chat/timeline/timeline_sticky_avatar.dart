@@ -14,7 +14,10 @@ class TimelineStickyAvatarGroup extends StatefulWidget {
   final double avatarSlotWidth;
   final double bottomInset;
   final VoidCallback? onAvatarLongPress;
-  final Widget Function(ValueNotifier<double>? avatarSwipeOffset)
+  final Widget Function(
+    ValueNotifier<double>? avatarSwipeOffset,
+    GlobalKey? lastExternalReactionsKey,
+  )
   messagesBuilder;
 
   const TimelineStickyAvatarGroup({
@@ -38,6 +41,7 @@ class TimelineStickyAvatarGroup extends StatefulWidget {
 
 class TimelineStickyAvatarGroupState extends State<TimelineStickyAvatarGroup> {
   final ValueNotifier<double> _avatarSwipeOffset = ValueNotifier(0);
+  final GlobalKey _lastExternalReactionsKey = GlobalKey();
 
   @override
   void dispose() {
@@ -65,6 +69,7 @@ class TimelineStickyAvatarGroupState extends State<TimelineStickyAvatarGroup> {
               avatarSize: widget.avatarSize,
               bottomInset: widget.bottomInset,
               swipeOffset: _avatarSwipeOffset,
+              lastExternalReactionsKey: _lastExternalReactionsKey,
               onLongPress: widget.onAvatarLongPress,
             ),
           ),
@@ -77,6 +82,7 @@ class TimelineStickyAvatarGroupState extends State<TimelineStickyAvatarGroup> {
             ),
             child: widget.messagesBuilder(
               widget.showAvatar ? _avatarSwipeOffset : null,
+              widget.showAvatar ? _lastExternalReactionsKey : null,
             ),
           ),
         ),
@@ -93,6 +99,7 @@ class _StickyGroupAvatar extends SingleChildRenderObjectWidget {
   final double avatarSize;
   final double bottomInset;
   final ValueNotifier<double> swipeOffset;
+  final GlobalKey? lastExternalReactionsKey;
   final VoidCallback? onLongPress;
 
   _StickyGroupAvatar({
@@ -104,6 +111,7 @@ class _StickyGroupAvatar extends SingleChildRenderObjectWidget {
     required this.avatarSize,
     required this.bottomInset,
     required this.swipeOffset,
+    required this.lastExternalReactionsKey,
     required this.onLongPress,
   }) : super(
          child: GestureDetector(
@@ -127,6 +135,7 @@ class _StickyGroupAvatar extends SingleChildRenderObjectWidget {
       avatarSize: avatarSize,
       bottomInset: bottomInset,
       swipeOffset: swipeOffset,
+      lastExternalReactionsKey: lastExternalReactionsKey,
     );
   }
 
@@ -140,7 +149,11 @@ class _StickyGroupAvatar extends SingleChildRenderObjectWidget {
       ..scrollViewportKey = scrollViewportKey
       ..avatarSize = avatarSize
       ..bottomInset = bottomInset
-      ..swipeOffset = swipeOffset;
+      ..swipeOffset = swipeOffset
+      ..lastExternalReactionsKey = lastExternalReactionsKey;
+    if (lastExternalReactionsKey != null) {
+      renderObject.markNeedsPaint();
+    }
   }
 }
 
@@ -150,6 +163,7 @@ class _RenderStickyGroupAvatar extends RenderProxyBox {
   double _avatarSize;
   double _bottomInset;
   ValueNotifier<double> _swipeOffset;
+  GlobalKey? _lastExternalReactionsKey;
 
   _RenderStickyGroupAvatar({
     required this._scrollController,
@@ -157,6 +171,7 @@ class _RenderStickyGroupAvatar extends RenderProxyBox {
     required this._avatarSize,
     required this._bottomInset,
     required this._swipeOffset,
+    required this._lastExternalReactionsKey,
   });
 
   ScrollController? get scrollController => _scrollController;
@@ -196,6 +211,14 @@ class _RenderStickyGroupAvatar extends RenderProxyBox {
       value.addListener(markNeedsPaint);
     }
     _swipeOffset = value;
+    markNeedsPaint();
+  }
+
+  GlobalKey? get lastExternalReactionsKey => _lastExternalReactionsKey;
+
+  set lastExternalReactionsKey(GlobalKey? value) {
+    if (identical(value, _lastExternalReactionsKey)) return;
+    _lastExternalReactionsKey = value;
     markNeedsPaint();
   }
 
@@ -275,6 +298,17 @@ class _RenderStickyGroupAvatar extends RenderProxyBox {
     return (stickyTop - slotTop).clamp(0.0, maxTop);
   }
 
+  double get _externalTrailingHeight {
+    final box =
+        _lastExternalReactionsKey?.currentContext?.findRenderObject()
+            as RenderBox?;
+    if (box == null || !box.attached || !box.hasSize) return 0.0;
+    return box.size.height;
+  }
+
   double get _maxAvatarTop =>
-      (size.height - _avatarSize).clamp(0.0, double.infinity);
+      (size.height - _externalTrailingHeight - _avatarSize).clamp(
+        0.0,
+        double.infinity,
+      );
 }

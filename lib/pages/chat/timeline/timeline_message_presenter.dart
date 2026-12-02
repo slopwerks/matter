@@ -81,6 +81,7 @@ class TimelineMessagePresenter {
     bool isFirst = false,
     bool isLast = false,
     ValueNotifier<double>? linkedAvatarOffset,
+    GlobalKey? externalReactionsKey,
     ChatImageRun? imageRun,
     Widget? collectionBubble,
   }) {
@@ -165,6 +166,7 @@ class TimelineMessagePresenter {
           isFirst: isFirst,
           isLast: isLast,
           linkedAvatarOffset: linkedAvatarOffset,
+          externalReactionsKey: externalReactionsKey,
           imageRun: imageRun,
           collectionBubble: bubble,
         ),
@@ -188,6 +190,9 @@ class TimelineMessagePresenter {
                   isLast: index == imageRun.messages.length - 1 && isLast,
                   linkedAvatarOffset: index == imageRun.messages.length - 1
                       ? linkedAvatarOffset
+                      : null,
+                  externalReactionsKey: index == imageRun.messages.length - 1
+                      ? externalReactionsKey
                       : null,
                 ),
               ),
@@ -245,10 +250,54 @@ class TimelineMessagePresenter {
         ),
       );
     }
+    Widget? buildReactionsBar(ChatMessage target, {required bool inBubble}) {
+      if (target.reactions.isEmpty) return null;
+      return TimelineReactionsBar(
+        message: target,
+        isMe: isMe,
+        inBubble: inBubble,
+        membersById: membersById,
+        onToggle: (emoji) => toggleTimelineReaction(
+          context,
+          ref,
+          roomId: roomId,
+          eventId: target.id,
+          emoji: emoji,
+        ),
+      );
+    }
+
+    final isVideoBubble =
+        message.msgType == MessageType.video &&
+        (message.imageUrl != null || message.mediaSourceJson != null);
+    final isImageOrStickerBubble =
+        (message.msgType == MessageType.image ||
+            message.msgType == MessageType.sticker) &&
+        (message.imageUrl != null ||
+            message.mediaSourceJson != null ||
+            previewBytes != null);
+    final isCaptionedImageBubble =
+        isImageOrStickerBubble &&
+        message.msgType != MessageType.sticker &&
+        (message.caption?.trim().isNotEmpty == true);
+    final isPollBubble =
+        message.msgType == MessageType.poll && message.poll != null;
+    final isLocationBubble =
+        message.msgType == MessageType.location && message.geoUri != null;
+    final isFileBubble =
+        message.msgType == MessageType.file &&
+        (message.mediaSourceJson != null || message.imageUrl != null);
+    final reactionsInBubble =
+        collectionBubble == null &&
+        !isVideoBubble &&
+        (!isImageOrStickerBubble || isCaptionedImageBubble);
+    final inlineReactions = reactionsInBubble
+        ? buildReactionsBar(message, inBubble: true)
+        : null;
+
     final coreBubble =
         collectionBubble ??
-        (message.msgType == MessageType.video &&
-                (message.imageUrl != null || message.mediaSourceJson != null)
+        (isVideoBubble
             ? VideoMessageBubble(
                 key: ValueKey('video-bubble:$visualMessageId'),
                 videoUrl: message.imageUrl,
@@ -264,11 +313,7 @@ class TimelineMessagePresenter {
                 metadata: metadata,
                 onLoaded: onImageLoaded,
               )
-            : (message.msgType == MessageType.image ||
-                      message.msgType == MessageType.sticker) &&
-                  (message.imageUrl != null ||
-                      message.mediaSourceJson != null ||
-                      previewBytes != null)
+            : isImageOrStickerBubble
             ? ImageMessageBubble(
                 key: ValueKey('image-bubble:$visualMessageId'),
                 imageUrl: message.imageUrl,
@@ -296,10 +341,11 @@ class TimelineMessagePresenter {
                 heroTag: 'image-preview:$visualMessageId',
                 isSticker: message.msgType == MessageType.sticker,
                 metadata: metadata,
+                reactions: inlineReactions,
                 borderRadius: messageBorderRadius,
                 onLoaded: onImageLoaded,
               )
-            : message.msgType == MessageType.poll && message.poll != null
+            : isPollBubble
             ? PollMessageBubble(
                 key: ValueKey('poll-bubble:${message.id}'),
                 roomId: roomId,
@@ -307,18 +353,19 @@ class TimelineMessagePresenter {
                 poll: message.poll!,
                 isMe: isMe,
                 metadata: metadata,
+                reactions: inlineReactions,
               )
-            : message.msgType == MessageType.location && message.geoUri != null
+            : isLocationBubble
             ? LocationMessageBubble(
                 key: ValueKey('location-bubble:${message.id}'),
                 body: message.content,
                 geoUri: message.geoUri!,
                 isMe: isMe,
                 metadata: metadata,
+                reactions: inlineReactions,
                 borderRadius: messageBorderRadius,
               )
-            : message.msgType == MessageType.file &&
-                  (message.mediaSourceJson != null || message.imageUrl != null)
+            : isFileBubble
             ? FileMessageBubble(
                 key: ValueKey('file-bubble:${message.id}'),
                 roomId: roomId,
@@ -332,6 +379,7 @@ class TimelineMessagePresenter {
                 imageUrl: message.imageUrl,
                 isMe: isMe,
                 metadata: metadata,
+                reactions: inlineReactions,
                 borderRadius: messageBorderRadius,
               )
             : TimelineTextBubble(
@@ -343,6 +391,7 @@ class TimelineMessagePresenter {
                   message: message,
                   roomId: roomId,
                 ),
+                reactions: inlineReactions,
                 messageIndex: messageIndex,
                 onMessageJumpRequested: onMessageJumpRequested,
                 isFirst: isFirst,
@@ -419,6 +468,16 @@ class TimelineMessagePresenter {
             message,
             onReadFullScreen: onReadFullScreen,
           );
+    final externalReactionBars = reactionsInBubble
+        ? const <Widget>[]
+        : <Widget>[
+            for (final reactionMessage in imageRun?.messages ?? [message])
+              if (reactionMessage.reactions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: buildReactionsBar(reactionMessage, inBubble: false)!,
+                ),
+          ];
     final messageRow = GestureDetector(
       onSecondaryTap: openMenu,
       onLongPress: openMenu,
@@ -487,19 +546,17 @@ class TimelineMessagePresenter {
                 ],
               ],
             ),
-            for (final reactionMessage in imageRun?.messages ?? [message])
-              if (reactionMessage.reactions.isNotEmpty)
-                TimelineReactionsBar(
-                  message: reactionMessage,
-                  isMe: isMe,
-                  onToggle: (emoji) => toggleTimelineReaction(
-                    context,
-                    ref,
-                    roomId: roomId,
-                    eventId: reactionMessage.id,
-                    emoji: emoji,
-                  ),
+            if (externalReactionBars.isNotEmpty)
+              KeyedSubtree(
+                key: externalReactionsKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: isMe
+                      ? CrossAxisAlignment.end
+                      : CrossAxisAlignment.start,
+                  children: externalReactionBars,
                 ),
+              ),
           ],
         ),
       ),
