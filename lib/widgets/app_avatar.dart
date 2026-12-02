@@ -240,6 +240,7 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
   bool _successNotified = false;
   bool _paintAllowed = false;
   bool _paintRequested = false;
+  Object _paintRequest = Object();
   ui.Image? _lastReadyImage;
   Object? _cachedImageSignature;
   Widget? _cachedImageWidget;
@@ -335,25 +336,19 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
     _successNotified = false;
   }
 
-  String get _paintGateKey =>
-      '${widget.url}\u0000${widget.cacheWidth ?? 0}x${widget.cacheHeight ?? 0}';
-
   /// Returns false while this image is waiting for a first-paint slot.
-  ///
-  /// Images that are already in the decoded cache have warm textures, so they
-  /// are never paced; only genuinely new first paints go through the budget.
   bool _mayPaint() {
     final budget = widget.paintBudget;
     if (budget == null || budget.isDisposed || _paintAllowed) return true;
     if (!_paintRequested) {
       _paintRequested = true;
-      final key = _paintGateKey;
+      final request = _paintRequest;
       budget.request(
-        isValid: () => mounted && !_paintAllowed && _paintGateKey == key,
+        isValid: () => mounted && !_paintAllowed && _paintRequest == request,
         isVisible: () =>
-            mounted && _paintGateKey == key && _isVisibleInViewport(),
+            mounted && _paintRequest == request && _isVisibleInViewport(),
         onGrant: () {
-          if (!mounted || _paintGateKey != key) return;
+          if (!mounted || _paintRequest != request) return;
           setState(() => _paintAllowed = true);
         },
       );
@@ -391,12 +386,15 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
   void didUpdateWidget(covariant _AuthenticatedImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.url != oldWidget.url ||
+        widget.userId != oldWidget.userId ||
+        widget.homeserver != oldWidget.homeserver ||
         widget.cacheWidth != oldWidget.cacheWidth ||
         widget.cacheHeight != oldWidget.cacheHeight ||
         widget.paintBudget != oldWidget.paintBudget ||
         widget.decodeLimiter != oldWidget.decodeLimiter) {
       _paintAllowed = false;
       _paintRequested = false;
+      _paintRequest = Object();
     }
     if (widget.userId != oldWidget.userId ||
         widget.homeserver != oldWidget.homeserver ||
@@ -469,6 +467,7 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
       widget.cacheHeight,
       widget.useOldImageOnUrlChange,
       _paintAllowed,
+      widget.paintBudget,
       widget.decodeLimiter,
       colors.accent,
       colors.textTertiary,
@@ -481,85 +480,76 @@ class _AuthenticatedImageState extends ConsumerState<_AuthenticatedImage> {
       return _cachedImageWidget!;
     }
     _cachedImageSignature = signature;
-    _cachedImageWidget = CachedNetworkImage(
-      key: ValueKey((_generation, _retry)),
-      imageUrl: widget.url,
+    final networkProvider = CachedNetworkImageProvider(
+      widget.url,
       cacheKey: cacheKey,
       cacheManager: cacheManager,
-      httpHeaders: widget.token == null || !isMatrixMedia
+      headers: widget.token == null || !isMatrixMedia
           ? null
           : {'Authorization': 'Bearer ${widget.token}'},
+      maxWidth: widget.cacheWidth,
+      maxHeight: widget.cacheHeight,
+    );
+    final provider = _effectiveImageProvider(networkProvider);
+    final decodeLimiter = widget.decodeLimiter;
+    _cachedImageWidget = Image(
+      key: ValueKey((_generation, _retry)),
+      image: decodeLimiter == null
+          ? provider
+          : PacedImageProvider(provider, decodeLimiter),
       fit: widget.fit ?? BoxFit.cover,
       width: widget.width,
       height: widget.height,
-      memCacheWidth: widget.cacheWidth,
-      memCacheHeight: widget.cacheHeight,
-      maxWidthDiskCache: widget.cacheWidth,
-      maxHeightDiskCache: widget.cacheHeight,
-      useOldImageOnUrlChange: widget.useOldImageOnUrlChange,
-      fadeInDuration: Duration.zero,
-      fadeOutDuration: Duration.zero,
-      imageBuilder: (context, imageProvider) {
+      gaplessPlayback: widget.useOldImageOnUrlChange,
+      frameBuilder: (context, child, frame, synchronous) {
         final source = widget;
         final generation = _generation;
-        final decodeLimiter = widget.decodeLimiter;
-        final provider = _effectiveImageProvider(imageProvider);
-        return Image(
-          image: decodeLimiter == null
-              ? provider
-              : PacedImageProvider(provider, decodeLimiter),
-          fit: widget.fit ?? BoxFit.cover,
-          width: widget.width,
-          height: widget.height,
-          gaplessPlayback: true,
-          frameBuilder: (context, child, frame, synchronous) {
-            if (frame == null && !synchronous) {
-              return _retainedImage() ?? widget.loadingPlaceholder ?? child;
+        if (frame == null && !synchronous) {
+          return _retainedImage() ??
+              widget.loadingPlaceholder ??
+              _loadingIndicator(context);
+        }
+        if (frame != null || synchronous) {
+          final retainedPreview = _lastReadyImage != null;
+          _loadWatch.stop();
+          _failed = false;
+          if (!_successNotified) {
+            _successNotified = true;
+            if (widget.useOldImageOnUrlChange && widget.paintBudget == null) {
+              _rememberFrame(networkProvider, generation);
             }
-            if (frame != null || synchronous) {
-              final retainedPreview = _lastReadyImage != null;
-              _loadWatch.stop();
-              _failed = false;
-              if (!_successNotified) {
-                _successNotified = true;
-                _rememberFrame(imageProvider, generation);
-                if (widget.useOldImageOnUrlChange) {
-                  logMediaFirstFrame(
-                    url: source.url,
-                    elapsedMs: _loadWatch.elapsedMilliseconds,
-                    retainedPreview: retainedPreview,
-                    width: source.cacheWidth,
-                    height: source.cacheHeight,
-                  );
-                }
-                if (_decodeRecoveryAttempted) {
-                  logMediaRecovery(
-                    url: source.url,
-                    outcome: 'recovered',
-                    width: source.cacheWidth,
-                    height: source.cacheHeight,
-                  );
-                }
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted && _generation == generation) {
-                    widget.onLoaded?.call();
-                  }
-                });
+            if (widget.useOldImageOnUrlChange) {
+              logMediaFirstFrame(
+                url: source.url,
+                elapsedMs: _loadWatch.elapsedMilliseconds,
+                retainedPreview: retainedPreview,
+                width: source.cacheWidth,
+                height: source.cacheHeight,
+              );
+            }
+            if (_decodeRecoveryAttempted) {
+              logMediaRecovery(
+                url: source.url,
+                outcome: 'recovered',
+                width: source.cacheWidth,
+                height: source.cacheHeight,
+              );
+            }
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _generation == generation) {
+                widget.onLoaded?.call();
               }
-            }
-            if (frame != null && !synchronous && !_mayPaint()) {
-              return widget.loadingPlaceholder ?? const SizedBox.expand();
-            }
-            return child;
-          },
-        );
+            });
+          }
+        }
+        if (!_mayPaint()) {
+          return widget.loadingPlaceholder ?? const SizedBox.expand();
+        }
+        return child;
       },
-      placeholder: (context, _) =>
-          _retainedImage() ??
-          widget.loadingPlaceholder ??
-          _loadingIndicator(context),
-      errorWidget: (context, url, error) {
+      errorBuilder: (context, error, stackTrace) {
         final source = widget;
+        final url = source.url;
         final generation = _generation;
         _failed = true;
         _decodeFailed = isMediaDecodeFailure(error);

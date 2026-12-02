@@ -6,16 +6,8 @@ import 'package:flutter/painting.dart';
 import 'package:flutter/scheduler.dart';
 
 /// Caps how many images may start painting in a single frame.
-///
-/// Impeller uploads an image texture the first time the image is drawn, on the
-/// raster thread. When a long list of images finishes loading at once, all of
-/// those first draws land in the same frame and stall it. This budget hands out
-/// a limited number of paint slots per frame so the uploads are spread out.
-///
-/// Images that were already in Flutter's decoded image cache are not paced by
-/// the caller; their textures are warm, so re-drawing them is cheap.
 class ImagePaintBudget {
-  ImagePaintBudget({this.maxPerFrame = 4});
+  ImagePaintBudget({this.maxPerFrame = 4}) : assert(maxPerFrame > 0);
 
   /// Maximum number of newly visible images allowed to paint per frame.
   final int maxPerFrame;
@@ -62,17 +54,17 @@ class ImagePaintBudget {
   void _drain() {
     if (_disposed || _waiters.isEmpty) return;
     var granted = 0;
-    for (var i = 0; i < _waiters.length && granted < maxPerFrame;) {
-      final waiter = _waiters[i];
+    for (var index = 0; index < _waiters.length && granted < maxPerFrame;) {
+      final waiter = _waiters[index];
       if (!waiter.isValid()) {
-        _waiters.removeAt(i);
+        _waiters.removeAt(index);
         continue;
       }
       if (!waiter.isVisible()) {
-        i++;
+        index++;
         continue;
       }
-      _waiters.removeAt(i);
+      _waiters.removeAt(index);
       granted++;
       waiter.onGrant();
     }
@@ -93,14 +85,14 @@ class _PaintWaiter {
   final VoidCallback onGrant;
 }
 
-/// Limits how many image frames are decoded (and uploaded) at the same time.
+/// Limits how many image codec operations run at the same time.
 ///
 /// The engine already decodes off the UI isolate, but a burst of concurrent
 /// decodes still competes with the raster thread for CPU, memory bandwidth and,
 /// on OpenGLES, the shared GL context used for texture uploads. Capping
 /// concurrency keeps that work from arriving in one spike.
 class ImageDecodeLimiter {
-  ImageDecodeLimiter({this.maxConcurrent = 2});
+  ImageDecodeLimiter({this.maxConcurrent = 2}) : assert(maxConcurrent > 0);
 
   final int maxConcurrent;
 
@@ -112,14 +104,16 @@ class ImageDecodeLimiter {
       final waiter = Completer<void>();
       _waiting.add(waiter);
       await waiter.future;
+    } else {
+      _active++;
     }
-    _active++;
     try {
       return await task();
     } finally {
-      _active--;
       if (_waiting.isNotEmpty) {
         _waiting.removeFirst().complete();
+      } else {
+        _active--;
       }
     }
   }
@@ -142,7 +136,9 @@ class PacedImageProvider<T extends Object> extends ImageProvider<T> {
   @override
   ImageStreamCompleter loadImage(T key, ImageDecoderCallback decode) {
     return inner.loadImage(key, (buffer, {getTargetSize}) async {
-      final codec = await decode(buffer, getTargetSize: getTargetSize);
+      final codec = await limiter.run(
+        () => decode(buffer, getTargetSize: getTargetSize),
+      );
       return _PacedCodec(codec, limiter);
     });
   }
@@ -162,6 +158,8 @@ class _PacedCodec implements ui.Codec {
 
   final ui.Codec inner;
   final ImageDecodeLimiter limiter;
+  bool _disposed = false;
+  bool _decoding = false;
 
   @override
   int get frameCount => inner.frameCount;
@@ -170,8 +168,21 @@ class _PacedCodec implements ui.Codec {
   int get repetitionCount => inner.repetitionCount;
 
   @override
-  Future<ui.FrameInfo> getNextFrame() => limiter.run(inner.getNextFrame);
+  Future<ui.FrameInfo> getNextFrame() => limiter.run(() async {
+    if (_disposed) throw StateError('Image codec has been disposed');
+    _decoding = true;
+    try {
+      return await inner.getNextFrame();
+    } finally {
+      _decoding = false;
+      if (_disposed) inner.dispose();
+    }
+  });
 
   @override
-  void dispose() => inner.dispose();
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    if (!_decoding) inner.dispose();
+  }
 }

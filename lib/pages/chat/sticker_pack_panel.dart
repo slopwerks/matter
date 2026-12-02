@@ -44,9 +44,7 @@ class StickerPackPanel extends ConsumerStatefulWidget {
 }
 
 class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
-  final GlobalKey _scrollViewportKey = GlobalKey();
   final ScrollController _packStripController = ScrollController();
-  final List<GlobalKey> _headerKeys = [];
   final Map<String, GlobalKey> _stickerKeys = {};
   final Map<String, StickerItem> _visibleStickers = {};
   // Scroll updates must not rebuild the panel: only the pack strip and the
@@ -72,20 +70,12 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   final List<double> _packOffsets = [];
   double _rowsExtent = 0;
   double _rowsCellSize = 0;
-  double _rowsHeaderExtent = 0;
+  Object? _rowsTypography;
   List<StickerPack>? _rowsPacks;
   int _rowsColumns = 0;
+  bool _activePackUpdateScheduled = false;
   OverlayEntry? _holdPreviewOverlay;
   StickerItem? _holdPreviewSticker;
-
-  void _syncPackKeys(int count) {
-    while (_headerKeys.length < count) {
-      _headerKeys.add(GlobalKey());
-    }
-    while (_headerKeys.length > count) {
-      _headerKeys.removeLast();
-    }
-  }
 
   GlobalKey _stickerKeyFor(StickerItem sticker) {
     return _stickerKeys.putIfAbsent(sticker.id, GlobalKey.new);
@@ -124,44 +114,62 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
     );
     _packs = packs;
     _rows = const [];
-    _syncPackKeys(packs.length);
+    _jumpGeneration++;
+    _isJumpingToPack = false;
     _syncVisibleStickers(packs);
+    _stickerKeys.removeWhere((id, _) => !_visibleStickers.containsKey(id));
+    _scheduleActivePackUpdate();
     return packs;
   }
 
   /// One list item per pack header or grid row. A sliver list then builds only
   /// the rows near the viewport instead of one sliver tree per pack.
   void _measureRows(
+    BuildContext context,
     List<StickerPack> packs,
     int columns,
     double cellSize,
-    double headerExtent,
   ) {
+    final style = _packHeaderStyle(context);
+    final direction = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final typography = (style, direction, scaler, locale);
     if (identical(packs, _rowsPacks) &&
         columns == _rowsColumns &&
         cellSize == _rowsCellSize &&
-        headerExtent == _rowsHeaderExtent) {
+        typography == _rowsTypography) {
       return;
     }
     _rowsPacks = packs;
     _rowsColumns = columns;
     _rowsCellSize = cellSize;
-    _rowsHeaderExtent = headerExtent;
+    _rowsTypography = typography;
     final rows = <_StickerRow>[];
     final packOffsets = <double>[];
     var offset = 8.0; // SliverPadding above the first pack.
-    for (var i = 0; i < packs.length; i++) {
+    final painter = TextPainter(
+      textDirection: direction,
+      textScaler: scaler,
+      locale: locale,
+      maxLines: 1,
+    );
+    for (var packIndex = 0; packIndex < packs.length; packIndex++) {
+      painter.text = TextSpan(text: packs[packIndex].title, style: style);
+      painter.layout();
+      final headerExtent = math.max(painter.height, 16.0) + 12;
       packOffsets.add(offset);
-      rows.add(_PackHeaderRow(i));
+      rows.add(_PackHeaderRow(packIndex, headerExtent));
       offset += headerExtent;
-      final count = packs[i].stickers.length;
+      final count = packs[packIndex].stickers.length;
       for (var start = 0; start < count; start += columns) {
         final end = math.min(start + columns, count);
         final last = end == count;
-        rows.add(_PackStickerRow(i, start, end, last: last));
+        rows.add(_PackStickerRow(packIndex, start, end, last: last));
         offset += cellSize + (last ? 8 : 4);
       }
     }
+    painter.dispose();
     _rows = rows;
     _packOffsets
       ..clear()
@@ -169,20 +177,10 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
     _rowsExtent = offset - 8;
   }
 
-  // Row extents are declared up front so the scroll extent is exact instead of
-  // estimated; estimates drift during a fling and make the viewport jump.
-  double _packHeaderExtent(BuildContext context) {
-    final painter = TextPainter(
-      text: TextSpan(text: 'X', style: Theme.of(context).textTheme.bodySmall),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 1,
-    )..layout();
-    final height = painter.height;
-    painter.dispose();
-    // The remove button is 16px tall and sets a floor for the row.
-    return math.max(height, 16.0) + 12;
-  }
+  TextStyle _packHeaderStyle(BuildContext context) =>
+      DefaultTextStyle.of(context).style
+          .merge(Theme.of(context).textTheme.bodySmall)
+          .copyWith(fontWeight: FontWeight.w700);
 
   Future<void> _jumpToPack(int index) async {
     if (index < 0 || index >= _packs.length) return;
@@ -194,8 +192,8 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || generation != _jumpGeneration) return;
       if (!widget.scrollController.hasClients) return;
-      var targetOffset =
-          _offsetForBuiltHeader(index) ?? _packScrollOffset(index);
+      if (index >= _packOffsets.length) return;
+      final targetOffset = _packScrollOffset(index);
       await widget.scrollController.animateTo(
         targetOffset.clamp(
           widget.scrollController.position.minScrollExtent,
@@ -204,22 +202,6 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
       );
-
-      // A distant lazy sliver may only exist after the approximate jump.
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted || generation != _jumpGeneration) return;
-      final correctedOffset = _offsetForBuiltHeader(index);
-      if (correctedOffset != null &&
-          (correctedOffset - widget.scrollController.offset).abs() > 1) {
-        await widget.scrollController.animateTo(
-          correctedOffset.clamp(
-            widget.scrollController.position.minScrollExtent,
-            widget.scrollController.position.maxScrollExtent,
-          ),
-          duration: const Duration(milliseconds: 120),
-          curve: Curves.easeOutCubic,
-        );
-      }
     } catch (error) {
       debugPrint('Jump to sticker pack failed: $error');
     } finally {
@@ -228,22 +210,6 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
         _updateActivePackByViewport();
       }
     }
-  }
-
-  double? _offsetForBuiltHeader(int index) {
-    if (!widget.scrollController.hasClients) return null;
-    final viewportBox =
-        _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    final headerBox =
-        _headerKeys[index].currentContext?.findRenderObject() as RenderBox?;
-    if (viewportBox == null ||
-        !viewportBox.hasSize ||
-        headerBox == null ||
-        !headerBox.hasSize) {
-      return null;
-    }
-    final top = headerBox.localToGlobal(Offset.zero, ancestor: viewportBox).dy;
-    return widget.scrollController.offset + top - 8;
   }
 
   /// Offset of a pack header from the row extents, so a pack that has never been
@@ -265,7 +231,11 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
 
   Future<void> _revealPackThumbnail(int index) async {
     await WidgetsBinding.instance.endOfFrame;
-    if (!mounted || !_packStripController.hasClients) return;
+    if (!mounted ||
+        index != _activePackIndex.value ||
+        !_packStripController.hasClients) {
+      return;
+    }
     final itemStride = widget.packStripAtBottom
         ? desktopPickerGroupSize + desktopPickerGroupGap
         : 48.0;
@@ -293,36 +263,60 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
 
   void _updateActivePackByViewport() {
     if (_isJumpingToPack || !mounted) return;
-    if (!widget.scrollController.hasClients) return;
     // Headers are lazy, so a viewport deep inside a tall pack may have no
     // header widget built at all. The measured row offsets are exact, so use
     // them instead of the built headers; otherwise the indicator falls back to
     // pack 0.
     final offsets = _packOffsets;
-    if (offsets.isEmpty || offsets.length != _packs.length) return;
+    if (_packs.isEmpty) {
+      _setActivePack(0, revealThumbnail: false);
+      return;
+    }
+    if (!widget.scrollController.hasClients) return;
+    if (offsets.length != _packs.length) return;
     const activationLine = 20.0;
     final line = widget.scrollController.offset + activationLine;
-    var index = 0;
-    for (var i = 0; i < offsets.length; i++) {
-      if (offsets[i] > line) break;
-      index = i;
+    var lower = 0;
+    var upper = offsets.length;
+    while (lower < upper) {
+      final middle = (lower + upper) ~/ 2;
+      if (offsets[middle] <= line) {
+        lower = middle + 1;
+      } else {
+        upper = middle;
+      }
     }
+    final index = math.max(0, lower - 1);
     if (index != _activePackIndex.value) {
       _setActivePack(index);
     }
   }
 
+  void _scheduleActivePackUpdate() {
+    if (_activePackUpdateScheduled) return;
+    _activePackUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _activePackUpdateScheduled = false;
+      if (mounted) _updateActivePackByViewport();
+    });
+  }
+
   bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _jumpGeneration++;
+      _isJumpingToPack = false;
+    }
     if (notification is ScrollStartNotification ||
         notification is ScrollUpdateNotification ||
         notification is OverscrollNotification) {
       _hideHoldPreview();
     }
-    if (notification is ScrollUpdateNotification) {
+    if (notification is ScrollUpdateNotification ||
+        notification is ScrollEndNotification) {
       _paintBudget.poke();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _updateActivePackByViewport();
-      });
+      _scheduleActivePackUpdate();
     }
     return false;
   }
@@ -440,17 +434,6 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       child: packsAsync.when(
         data: (remotePacks) {
           final packs = _resolvePacks(remotePacks, disabledPacks);
-          final maxPackIndex = packs.isEmpty ? 0 : packs.length - 1;
-          if (_activePackIndex.value > maxPackIndex) {
-            // Notifier listeners rebuild below this build scope, so the clamp
-            // has to wait for the frame to finish.
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!mounted) return;
-              if (_activePackIndex.value > maxPackIndex) {
-                _activePackIndex.value = maxPackIndex;
-              }
-            });
-          }
           return _buildPackStream(packs, roomNames);
         },
         loading: () => Center(
@@ -575,55 +558,47 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
                 1.0,
                 (constraints.maxWidth - 16 - (columns - 1) * 4) / columns,
               );
-              final headerExtent = _packHeaderExtent(context);
-              _measureRows(packs, columns, cellSize, headerExtent);
+              _measureRows(context, packs, columns, cellSize);
               _paintBudget.poke();
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) _updateActivePackByViewport();
-              });
+              _scheduleActivePackUpdate();
               final rows = _rows;
-              return KeyedSubtree(
-                key: _scrollViewportKey,
-                child: NotificationListener<OverscrollIndicatorNotification>(
-                  onNotification: (notification) {
-                    notification.disallowIndicator();
-                    return false;
-                  },
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _handleScrollNotification,
-                    child: CustomScrollView(
-                      controller: widget.scrollController,
-                      physics: const BouncingScrollPhysics(),
-                      slivers: [
-                        const SliverPadding(padding: EdgeInsets.only(top: 8)),
-                        SliverVariedExtentList(
-                          delegate: _StickerRowsDelegate(
-                            childCount: rows.length,
-                            totalExtent: _rowsExtent,
-                            builder: (context, index) => _buildPackRow(
-                              context,
-                              rows[index],
-                              packs,
-                              columns,
-                              cellSize,
-                              roomNames,
-                              account,
-                            ),
+              return NotificationListener<OverscrollIndicatorNotification>(
+                onNotification: (notification) {
+                  notification.disallowIndicator();
+                  return false;
+                },
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _handleScrollNotification,
+                  child: CustomScrollView(
+                    controller: widget.scrollController,
+                    physics: const BouncingScrollPhysics(),
+                    slivers: [
+                      const SliverPadding(padding: EdgeInsets.only(top: 8)),
+                      SliverVariedExtentList(
+                        delegate: _StickerRowsDelegate(
+                          childCount: rows.length,
+                          totalExtent: _rowsExtent,
+                          builder: (context, index) => _buildPackRow(
+                            context,
+                            rows[index],
+                            packs,
+                            columns,
+                            cellSize,
+                            roomNames,
+                            account,
                           ),
-                          itemExtentBuilder: (index, _) {
-                            final row = rows[index];
-                            return switch (row) {
-                              _PackHeaderRow() => headerExtent,
-                              _PackStickerRow(:final last) =>
-                                cellSize + (last ? 8 : 4),
-                            };
-                          },
                         ),
-                        const SliverPadding(
-                          padding: EdgeInsets.only(bottom: 10),
-                        ),
-                      ],
-                    ),
+                        itemExtentBuilder: (index, _) {
+                          final row = rows[index];
+                          return switch (row) {
+                            _PackHeaderRow(:final extent) => extent,
+                            _PackStickerRow(:final last) =>
+                              cellSize + (last ? 8 : 4),
+                          };
+                        },
+                      ),
+                      const SliverPadding(padding: EdgeInsets.only(bottom: 10)),
+                    ],
                   ),
                 ),
               );
@@ -689,7 +664,6 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   ) {
     final colors = context.neu;
     return Padding(
-      key: _headerKeys[index],
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
       child: Row(
         children: [
@@ -716,10 +690,9 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
                 pack.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: active ? colors.text : colors.textSecondary,
-                ),
+                style: _packHeaderStyle(
+                  context,
+                ).copyWith(color: active ? colors.text : colors.textSecondary),
               ),
             ),
           ),
@@ -821,7 +794,9 @@ sealed class _StickerRow {
 }
 
 class _PackHeaderRow extends _StickerRow {
-  const _PackHeaderRow(super.packIndex);
+  const _PackHeaderRow(super.packIndex, this.extent);
+
+  final double extent;
 }
 
 class _PackStickerRow extends _StickerRow {
