@@ -29,7 +29,7 @@ sudo apt install libmpv-dev libepoxy-dev
 On Fedora:
 
 ```bash
-sudo dnf install mpv-devel ibepoxy-devel
+sudo dnf install mpv-devel libepoxy-devel
 ```
 
 The installed application also needs the corresponding shared libraries at runtime; Linux distribution packages must declare them as dependencies or bundle them.
