@@ -84,6 +84,26 @@ class ClipboardSourcesTest {
     }
 
     @Test
+    fun directFileUriAndValidatedGuessedPathShareIdentity() {
+        val file = File.createTempFile("clipboard photo ", ".png")
+        try {
+            val uri = file.toURI().toString().replace("file:/", "file:///")
+            val direct = ClipboardSources.candidates(uri, uri, null)
+            val guessed = ClipboardSources.inferredPaths(uri, null).mapNotNull {
+                ClipboardSources.resolveInferredFile(it, listOf(file.parentFile!!.canonicalPath))
+            }
+            assertEquals(1, direct.size)
+            assertEquals(1, guessed.size)
+            assertEquals(1, (direct + guessed).distinctBy { ClipboardSources.sourceIdentity(it) }.size)
+            assertEquals(
+                "content://provider/1", ClipboardSources.sourceIdentity("content://provider/1"),
+            )
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun sharedRootsMatchWholeSegments() {
         val dir = File.createTempFile("clipboard-root", "").apply { delete(); mkdirs() }
         val sibling = File(dir.parentFile, dir.name + "-evil").apply { mkdirs() }
@@ -99,6 +119,30 @@ class ClipboardSourcesTest {
             file.delete()
             sibling.delete()
             dir.delete()
+        }
+    }
+
+    @Test
+    fun deniedSubdirectoriesStayBlockedWithBroadRoots() {
+        // An actual readable file ensures the shared-root check is not masking
+        // a broken denied-root prefix check.
+        val file = File("/proc/version")
+        assertTrue(file.isFile && file.canRead())
+        assertNull(ClipboardSources.resolveInferredFile(file.path, listOf("/proc"), setOf("")))
+    }
+
+    @Test
+    fun fileUriParsingPreservesPathCharacters() {
+        assertEquals("/storage/emulated/0/a b.png", ClipboardSources.localPathOf("FILE:///storage/emulated/0/a b.png"))
+        assertEquals("/storage/emulated/0/a+b c.png", ClipboardSources.localPathOf("file:///storage/emulated/0/a+b c.png"))
+        assertEquals("/storage/emulated/0/a+b.png", ClipboardSources.localPathOf("file:///storage/emulated/0/a%2Bb.png"))
+        assertEquals("/storage/emulated/0/100% done.png", ClipboardSources.localPathOf("file:///storage/emulated/0/100%25%20done.png"))
+    }
+
+    @Test
+    fun malformedOrNonlocalFileUrisReturnNullWithoutThrowing() {
+        for (uri in listOf("file:///tmp/100% done.png", "file:///a%ZZ b", "FILE:///a%", "file://host/a.png", "file:///a.png?other", "file:///a.png#other")) {
+            assertNull(uri, ClipboardSources.localPathOf(uri))
         }
     }
 

@@ -126,6 +126,32 @@ void main() {
     });
   });
 
+  testWidgets(
+    'keyboard insertion during an upload reports busy instead of silently dropping',
+    (tester) async {
+      await asAndroid(() async {
+        final container = await _pumpComposer(
+          tester,
+          GlobalKey<MessageInputState>(),
+        );
+        final draft = container.read(composerAttachmentDraftProvider(_key));
+        draft.setSending(true);
+        _insertionConfig(tester).onContentInserted(
+          KeyboardInsertedContent(
+            mimeType: 'image/png',
+            uri: 'content://keyboard/b',
+            data: _pixels,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('正在发送，请完成后再插入图片'), findsOneWidget);
+        expect(draft.selected, isEmpty);
+        draft.setSending(false);
+      });
+    },
+  );
+
   testWidgets('non-image keyboard content is reported, not silently dropped', (
     tester,
   ) async {

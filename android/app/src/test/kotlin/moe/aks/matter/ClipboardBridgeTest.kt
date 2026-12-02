@@ -91,6 +91,73 @@ class ClipboardBridgeTest {
     }
 
     @Test
+    fun malformedGuessedFileUrisPreservePlainTextFallback() {
+        for (text in listOf("file:///tmp/100% done.png", "file:///a%ZZ b", "FILE:///a%")) {
+            assertEquals(text, emptyList<Any>(), read(ClipData.newPlainText("text", text)))
+            assertEquals(text, emptyList<Any>(), read(ClipData.newHtmlText("html", "caption", "<img src='$text'>")))
+        }
+    }
+
+    @Test
+    fun validImageStillReadsAlongsideAMalformedGuessedPath() {
+        val clip = ClipData.newPlainText("path", "file:///a%ZZ b")
+        clip.addItem(ClipData.Item("data:image/png;base64,iVBORw0KGgo="))
+        val files = read(clip) as List<*>
+        assertEquals(1, files.size)
+        assertEquals("image/png", (files.single() as Map<*, *>)["mime"])
+    }
+
+    @Test
+    fun canonicalFileAliasesReadOnlyOnce() {
+        val file = java.io.File.createTempFile("clipboard photo ", ".png")
+        try {
+            file.writeBytes(byteArrayOf(1, 2, 3))
+            val original = Uri.fromFile(file)
+            val alias = Uri.parse("file://" + file.parent + "/./" + file.name)
+            val clip = ClipData("image", arrayOf("image/png"), ClipData.Item(original))
+            clip.addItem(ClipData.Item(alias))
+            val files = read(clip) as List<*>
+            assertEquals(1, files.size)
+            assertArrayEquals(byteArrayOf(1, 2, 3), (files.single() as Map<*, *>)["bytes"] as ByteArray)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun partialExplicitFailuresKeepReadableFileAndReportWarning() {
+        val file = java.io.File.createTempFile("clipboard-ok", ".png")
+        try {
+            file.writeBytes(byteArrayOf(1, 2, 3))
+            val clip = ClipData("images", arrayOf("image/png"), ClipData.Item(Uri.fromFile(file)))
+            clip.addItem(ClipData.Item(Uri.parse("content://missing/denied")))
+            val response = read(clip) as Map<*, *>
+            assertEquals(1, (response["files"] as List<*>).size)
+            assertEquals(1, (response["warnings"] as List<*>).size)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun combinedLimitWarningDoesNotSilentlyTruncateTheBatch() {
+        val file = java.io.File.createTempFile("clipboard-small", ".png")
+        val large = java.io.File.createTempFile("clipboard-large", ".png")
+        try {
+            file.writeBytes(byteArrayOf(1, 2, 3))
+            java.io.RandomAccessFile(large, "rw").use { it.setLength(64L * 1024 * 1024) }
+            val clip = ClipData("images", arrayOf("image/png"), ClipData.Item(Uri.fromFile(file)))
+            clip.addItem(ClipData.Item(Uri.fromFile(large)))
+            val response = read(clip) as Map<*, *>
+            assertEquals(1, (response["files"] as List<*>).size)
+            assertTrue((response["warnings"] as List<*>).single().toString().contains("64MB"))
+        } finally {
+            file.delete()
+            large.delete()
+        }
+    }
+
+    @Test
     fun explicitUnreadableAttachmentStillReportsFailure() {
         val clip = ClipData("file", arrayOf("image/png"), ClipData.Item(Uri.parse("content://missing/image/1")))
         val error = assertThrows(FlutterException::class.java) { read(clip) }

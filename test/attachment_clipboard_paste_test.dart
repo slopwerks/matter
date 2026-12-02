@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:matter/pages/chat/attachment_picker_controls.dart';
+import 'package:matter/pages/chat/attachment_caption_composer.dart';
+import 'package:matter/pages/chat/attachment_poll_tab.dart';
+import 'package:matter/pages/chat/attachment_location_tab.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:matter/pages/chat/composer/composer_actions_bar.dart';
 import 'package:matter/pages/chat/composer/composer_input.dart';
 import 'package:matter/pages/chat/latest_message_control.dart';
 import 'package:matter/providers/auth_provider.dart';
@@ -210,6 +217,149 @@ void main() {
     });
   });
 
+  testWidgets(
+    'composer cannot send the old batch while panel paste is pending',
+    (tester) async {
+      await asAndroid(() async {
+        clipboardReturns([
+          {'name': 'a.png', 'mime': 'image/png', 'bytes': _pixels},
+        ]);
+        final container = await _pumpComposer(
+          tester,
+          GlobalKey<MessageInputState>(),
+        );
+        await tester.tap(find.text('粘贴'));
+        await _settleClipboard(tester);
+        final pending = Completer<List<Map<String, Object?>>>();
+        messenger.setMockMethodCallHandler(_clipboard, (_) => pending.future);
+        await tester.tap(
+          find.byKey(const ValueKey('attachment-caption-paste')),
+        );
+        await tester.pump();
+        final busy = tester
+            .widget<ComposerActionsBar>(find.byType(ComposerActionsBar))
+            .sendBusy;
+        pending.complete([
+          {'name': 'b.png', 'mime': 'image/png', 'bytes': _pixels},
+        ]);
+        await _settleClipboard(tester);
+        expect(busy, isTrue);
+        expect(
+          container.read(composerAttachmentDraftProvider(_key)).selected,
+          hasLength(2),
+        );
+        expect(
+          tester
+              .widget<ComposerActionsBar>(find.byType(ComposerActionsBar))
+              .sendBusy,
+          isFalse,
+        );
+      });
+    },
+  );
+
+  testWidgets('panel video send also disables until pending paste finishes', (
+    tester,
+  ) async {
+    await asAndroid(() async {
+      clipboardReturns([
+        {'name': 'a.png', 'mime': 'image/png', 'bytes': _pixels},
+      ]);
+      await _pumpComposer(tester, GlobalKey<MessageInputState>());
+      await tester.tap(find.text('粘贴'));
+      await _settleClipboard(tester);
+      final local = tester
+          .widget<AttachmentCaptionComposer>(
+            find.byType(AttachmentCaptionComposer),
+          )
+          .draft;
+      local.toggle(
+        local.forFile(
+          XFile.fromData(
+            Uint8List.fromList([1]),
+            name: 'a.mp4',
+            path: 'a.mp4',
+            mimeType: 'video/mp4',
+          ),
+        ),
+      );
+      await tester.pump();
+      final pending = Completer<List<Map<String, Object?>>>();
+      messenger.setMockMethodCallHandler(_clipboard, (_) => pending.future);
+      await tester.tap(find.byKey(const ValueKey('attachment-caption-paste')));
+      await tester.pump();
+      final send = find.byKey(const ValueKey('attachment-send-button'));
+      final enabledDuringRead =
+          tester.widget<FilledButton>(send).onPressed != null;
+      pending.complete([
+        {'name': 'b.png', 'mime': 'image/png', 'bytes': _pixels},
+      ]);
+      await _settleClipboard(tester);
+      expect(enabledDuringRead, isFalse);
+      expect(local.selected, hasLength(3));
+    });
+  });
+
+  for (final tab in ['投票', '地址']) {
+    testWidgets('$tab send is busy while panel paste is pending', (
+      tester,
+    ) async {
+      await asAndroid(() async {
+        final pending = Completer<List<Map<String, Object?>>>();
+        messenger.setMockMethodCallHandler(_clipboard, (_) => pending.future);
+        final container = await _pumpComposer(
+          tester,
+          GlobalKey<MessageInputState>(),
+        );
+        await tester.tap(find.text(tab));
+        await tester.pump();
+        await tester.tap(find.text('粘贴'));
+        await tester.pump();
+        final busy = tab == '投票'
+            ? tester
+                  .widget<AttachmentPollTab>(find.byType(AttachmentPollTab))
+                  .isSending
+            : tester
+                  .widget<AttachmentLocationTab>(
+                    find.byType(AttachmentLocationTab),
+                  )
+                  .isSending;
+        pending.complete([
+          {'name': 'b.png', 'mime': 'image/png', 'bytes': _pixels},
+        ]);
+        await _settleClipboard(tester);
+        expect(busy, isTrue);
+        expect(
+          container.read(composerAttachmentDraftProvider(_key)).selected,
+          hasLength(1),
+        );
+      });
+    });
+  }
+
+  testWidgets('caption paste disables while a clipboard read is pending', (
+    tester,
+  ) async {
+    await asAndroid(() async {
+      clipboardReturns([
+        {'name': 'clip.png', 'mime': 'image/png', 'bytes': _pixels},
+      ]);
+      await _pumpComposer(tester, GlobalKey<MessageInputState>());
+      await tester.tap(find.text('粘贴'));
+      await _settleClipboard(tester);
+      final pending = Completer<List<Map<String, Object?>>>();
+      messenger.setMockMethodCallHandler(_clipboard, (_) => pending.future);
+      final paste = find.byKey(const ValueKey('attachment-caption-paste'));
+      await tester.tap(paste);
+      await tester.pump();
+      final disabled = tester.widget<IconButton>(paste).onPressed == null;
+      pending.complete([]);
+      await _settleClipboard(tester);
+      expect(disabled, isTrue);
+      expect(tester.widget<IconButton>(paste).onPressed, isNotNull);
+    });
+  });
+
   testWidgets('pasting from the poll tab returns to the media tab', (
     tester,
   ) async {
@@ -287,6 +437,34 @@ void main() {
       );
     });
   });
+
+  testWidgets(
+    'partial clipboard failures show a warning and stage the readable image',
+    (tester) async {
+      await asAndroid(() async {
+        messenger.setMockMethodCallHandler(
+          _clipboard,
+          (_) async => {
+            'files': [
+              {'name': 'clip.png', 'mime': 'image/png', 'bytes': _pixels},
+            ],
+            'warnings': ['另一个附件无法读取'],
+          },
+        );
+        final container = await _pumpComposer(
+          tester,
+          GlobalKey<MessageInputState>(),
+        );
+        await tester.tap(find.text('粘贴'));
+        await _settleClipboard(tester);
+        expect(
+          container.read(composerAttachmentDraftProvider(_key)).selected,
+          hasLength(1),
+        );
+        expect(find.textContaining('另一个附件无法读取'), findsOneWidget);
+      });
+    },
+  );
 
   testWidgets('panel paste surfaces clipboard read failures', (tester) async {
     await asAndroid(() async {

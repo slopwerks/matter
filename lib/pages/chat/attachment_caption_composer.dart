@@ -87,6 +87,8 @@ class AttachmentCaptionComposer extends StatefulWidget {
   final bool allowDescription;
   final bool showOriginalToggle;
   final VoidCallback? onPaste;
+  final bool pasteEnabled;
+  final bool sendEnabled;
   final String? actionLabel;
 
   const AttachmentCaptionComposer({
@@ -99,6 +101,8 @@ class AttachmentCaptionComposer extends StatefulWidget {
     this.allowDescription = true,
     this.showOriginalToggle = true,
     this.onPaste,
+    this.pasteEnabled = true,
+    this.sendEnabled = true,
     this.actionLabel,
   });
 
@@ -189,7 +193,9 @@ class _AttachmentCaptionComposerState extends State<AttachmentCaptionComposer> {
           IconButton(
             key: const ValueKey('attachment-caption-paste'),
             tooltip: '粘贴图片',
-            onPressed: widget.draft.isSending ? null : widget.onPaste,
+            onPressed: widget.draft.isSending || !widget.pasteEnabled
+                ? null
+                : widget.onPaste,
             icon: Icon(
               Icons.content_paste_rounded,
               size: 20,
@@ -203,7 +209,8 @@ class _AttachmentCaptionComposerState extends State<AttachmentCaptionComposer> {
           message: widget.actionLabel ?? '发送 $count 项',
           child: FilledButton(
             key: const ValueKey('attachment-send-button'),
-            onPressed: widget.draft.isSending || count == 0
+            onPressed:
+                widget.draft.isSending || !widget.sendEnabled || count == 0
                 ? null
                 : widget.onSend,
             style: material

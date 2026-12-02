@@ -12,14 +12,27 @@ const _clipboardChannel = MethodChannel('moe.aks.matter/clipboard');
 var _clipboardBatch = 0;
 var _imeSequence = 0;
 
-Future<List<XFile>> readClipboardAttachments() async {
+Future<List<XFile>> readClipboardAttachments({
+  ValueChanged<String>? onWarning,
+}) async {
   if (!kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS)) {
     try {
-      final items = await _clipboardChannel.invokeListMethod<dynamic>(
+      final response = await _clipboardChannel.invokeMethod<dynamic>(
         'readFiles',
       );
+      // iOS and complete Android reads retain the list response. Android partial
+      // success carries both readable files and explicit-source read warnings.
+      final items = response is Map
+          ? response['files'] as List?
+          : response as List?;
+      if (response is Map) {
+        final warnings = (response['warnings'] as List?)?.cast<String>();
+        if (warnings != null && warnings.isNotEmpty) {
+          onWarning?.call('部分附件未能粘贴：${warnings.join('；')}');
+        }
+      }
       if (items != null && items.isNotEmpty) {
         final files = <XFile>[];
         final batch = _clipboardBatch++;
@@ -33,7 +46,8 @@ Future<List<XFile>> readClipboardAttachments() async {
             nativeMime == null ||
                     nativeMime.isEmpty ||
                     nativeMime.toLowerCase() == 'application/octet-stream'
-                ? lookupMimeType('', headerBytes: bytes)
+                ? lookupMimeType('', headerBytes: bytes) ??
+                      detectImageMime(bytes)
                 : nativeMime,
           );
           final extension = mime == null ? null : extensionFromMime(mime);
@@ -106,7 +120,9 @@ List<XFile> insertedContentFiles(KeyboardInsertedContent content) {
   final declared =
       nativeMime.isEmpty ||
           nativeMime.toLowerCase() == 'application/octet-stream'
-      ? (bytes == null ? null : lookupMimeType('', headerBytes: bytes))
+      ? (bytes == null
+            ? null
+            : lookupMimeType('', headerBytes: bytes) ?? detectImageMime(bytes))
       : nativeMime;
   final mime = resolveAttachmentMime(content.uri, declared);
   if (classifyAttachmentMime(mime) != AttachmentMediaKind.image ||

@@ -192,7 +192,9 @@ class AttachmentPickerState extends State<AttachmentPicker> {
     required String description,
     bool includeReply = true,
   }) {
-    if (_sender.isSending || _mediaDraft.isSending) return Future.value(false);
+    if (_pasting || _sender.isSending || _mediaDraft.isSending) {
+      return Future.value(false);
+    }
     _mediaDraft.description.text = description;
     return _sender.sendSelectedMedia(
       closePicker: false,
@@ -204,7 +206,7 @@ class AttachmentPickerState extends State<AttachmentPicker> {
     AttachmentMediaItem item,
     List<AttachmentMediaItem> images,
   ) async {
-    if (_sender.isSending || _previewOpen) return;
+    if (_pasting || _sender.isSending || _previewOpen) return;
     _previewOpen = true;
     if (widget.inline || widget.onImagesSelected != null) {
       _mediaDraft.description.text = widget.composerController!.text;
@@ -280,7 +282,9 @@ class AttachmentPickerState extends State<AttachmentPicker> {
   }
 
   bool _stageImages() {
-    if (_mediaDraft.isSending || _mediaDraft.selected.isEmpty) return false;
+    if (_pasting || _mediaDraft.isSending || _mediaDraft.selected.isEmpty) {
+      return false;
+    }
     if (_mediaDraft.selected.any((item) => !item.isImage)) return false;
     widget.onImagesSelected!(List.of(_mediaDraft.selected));
     return true;
@@ -362,7 +366,7 @@ class AttachmentPickerState extends State<AttachmentPicker> {
       );
 
   Future<void> _pickFiles() async {
-    if (_sender.isSending || _isPickingFiles) return;
+    if (_pasting || _sender.isSending || _isPickingFiles) return;
     setState(() => _isPickingFiles = true);
     try {
       final files = List<XFile>.of(await openFiles());
@@ -554,6 +558,8 @@ class AttachmentPickerState extends State<AttachmentPicker> {
                                   _mediaDraft.hasImages &&
                                   widget.onImagesSelected == null,
                               actionLabel: _stagingImages ? '完成' : null,
+                              pasteEnabled: !_pasting && !_isPickingFiles,
+                              sendEnabled: !_pasting && !_isPickingFiles,
                               onPaste: widget.onPaste == null
                                   ? null
                                   : () => unawaited(_pasteFromClipboard()),
@@ -564,6 +570,7 @@ class AttachmentPickerState extends State<AttachmentPicker> {
                                 FocusManager.instance.primaryFocus?.unfocus();
                               },
                               onSend: () {
+                                if (_pasting) return;
                                 if (_stagingImages) {
                                   if (_stageImages()) widget.onClose();
                                 } else {
@@ -615,14 +622,20 @@ class AttachmentPickerState extends State<AttachmentPicker> {
                 onPreview: _openPreview,
               ),
       AttachmentTab.poll => AttachmentPollTab(
-        isSending: _sender.isSending,
+        isSending: _sender.isSending || _pasting,
         scrollController: scrollController,
-        onSendPoll: _sender.sendPoll,
+        onSendPoll: (question, answers, disclosed, maxSelections) async {
+          if (_pasting) return;
+          await _sender.sendPoll(question, answers, disclosed, maxSelections);
+        },
       ),
       AttachmentTab.location => AttachmentLocationTab(
-        isSending: _sender.isSending,
+        isSending: _sender.isSending || _pasting,
         scrollController: scrollController,
-        onSendLocation: _sender.sendLocation,
+        onSendLocation: (body, geoUri) async {
+          if (_pasting) return;
+          await _sender.sendLocation(body, geoUri);
+        },
       ),
       AttachmentTab.file || AttachmentTab.clipboard => const SizedBox.shrink(),
     };

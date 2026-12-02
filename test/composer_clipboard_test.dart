@@ -151,6 +151,40 @@ void main() {
     expect(files.single.mimeType, 'image/png');
   });
 
+  for (final format in ['webp', 'heic', 'avif']) {
+    final header = Uint8List.fromList(
+      format == 'webp'
+          ? [...'RIFF'.codeUnits, 0, 0, 0, 0, ...'WEBP'.codeUnits]
+          : [0, 0, 0, 24, ...'ftyp'.codeUnits, ...format.codeUnits],
+    );
+    test(
+      'generic native and keyboard MIME detects $format without a filename',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        messenger.setMockMethodCallHandler(
+          native,
+          (_) async => [
+            {
+              'name': 'clipboard_image',
+              'mime': 'application/octet-stream',
+              'bytes': header,
+            },
+          ],
+        );
+        final files = await readClipboardAttachments();
+        expect(files.single.mimeType, 'image/$format');
+        final ime = insertedContentFiles(
+          KeyboardInsertedContent(
+            mimeType: 'application/octet-stream',
+            uri: 'content://keyboard/1',
+            data: header,
+          ),
+        );
+        expect(ime.single.mimeType, 'image/$format');
+      },
+    );
+  }
+
   test('keyboard text and dataless content stage nothing', () {
     expect(
       insertedContentFiles(
@@ -215,6 +249,31 @@ void main() {
     expect(await first.readAsBytes(), [1]);
     expect(await second.readAsBytes(), [2]);
   });
+
+  test(
+    'partial native response keeps files and forwards the warning',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      messenger.setMockMethodCallHandler(
+        native,
+        (_) async => {
+          'files': [
+            {
+              'name': 'a.png',
+              'mime': 'image/png',
+              'bytes': Uint8List.fromList([1]),
+            },
+          ],
+          'warnings': ['无法读取第二个文件'],
+        },
+      );
+      final warnings = <String>[];
+      final files = await readClipboardAttachments(onWarning: warnings.add);
+      expect(await files.single.readAsBytes(), [1]);
+      expect(files.single.mimeType, 'image/png');
+      expect(warnings.single, contains('无法读取第二个文件'));
+    },
+  );
 
   test('same-named native files keep distinct identities', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;

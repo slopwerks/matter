@@ -111,14 +111,37 @@ internal object ClipboardSources {
     fun localPathOf(value: String): String? {
         val trimmed = value.trim()
         if (!trimmed.startsWith("file://", ignoreCase = true)) return null
-        val parsed = try {
-            java.net.URI(trimmed).path
+        return try {
+            // Escape literal spaces before parsing, not with a form decoder:
+            // URI.path decodes percent escapes once and preserves literal '+'.
+            val uri = java.net.URI(trimmed.replace(" ", "%20"))
+            if (!uri.rawAuthority.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null) {
+                null
+            } else {
+                uri.path?.takeIf { it.startsWith("/") }
+            }
         } catch (_: java.net.URISyntaxException) {
-            // Space-bearing paths are common in shared storage and are invalid
-            // URIs, so fall back to the raw remainder.
-            java.net.URLDecoder.decode(trimmed.substringAfter("file://"), "UTF-8")
+            null
         }
-        return parsed?.takeIf { it.startsWith("/") }
+    }
+
+    /** Canonical key for de-duplicating direct and validated guessed sources.
+     * This does not authorize a guessed path; resolveInferredFile must run first.
+     * Call only on the worker: canonicalFile may touch the filesystem.
+     */
+    fun sourceIdentity(source: String): String {
+        val path = when {
+            source.startsWith("file://", ignoreCase = true) -> localPathOf(source)
+            source.startsWith("/") -> source
+            else -> null
+        } ?: return source
+        return try {
+            File(path).canonicalPath
+        } catch (_: java.io.IOException) {
+            source
+        } catch (_: SecurityException) {
+            source
+        }
     }
 
     /**
@@ -137,7 +160,7 @@ internal object ClipboardSources {
             return null
         }
         val canonicalPath = canonical.path
-        if (deniedRoots.any { canonicalPath == it || canonicalPath.startsWith("${'$'}it/") }) {
+        if (deniedRoots.any { canonicalPath == it || canonicalPath.startsWith("$it/") }) {
             return null
         }
         // "/sdcard" must not match "/sdcard-evil": compare whole segments.

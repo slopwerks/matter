@@ -49,9 +49,13 @@ class ClipboardBridge(activity: Activity, messenger: BinaryMessenger) {
                 executor.execute {
                     try {
                         val resolver = activity.contentResolver
-                        val sources = direct + guessed.mapNotNull {
+                        val explicitSources = items.mapNotNull { it.uri?.toString() }
+                            .filter { it.startsWith("content://", true) || it.startsWith("file://", true) }
+                            .map { ClipboardSources.sourceIdentity(it) }.toSet()
+                        val warnings = mutableListOf<String>()
+                        val sources = (direct + guessed.mapNotNull {
                             ClipboardSources.resolveInferredFile(it)
-                        }
+                        }).distinctBy { ClipboardSources.sourceIdentity(it) }
                         var total = 0
                         val failures = mutableListOf<String>()
                         val files = mutableListOf<Map<String, Any?>>()
@@ -71,13 +75,21 @@ class ClipboardBridge(activity: Activity, messenger: BinaryMessenger) {
                                 )
                             } catch (error: Exception) {
                                 // A single unreadable item must not discard the rest.
-                                failures.add(error.message ?: "无法读取剪贴板文件")
+                                val message = error.message ?: "无法读取剪贴板文件"
+                                failures.add(message)
+                                if (ClipboardSources.sourceIdentity(source) in explicitSources) {
+                                    warnings.add(message)
+                                }
                             }
                         }
                         // Guesses from text/HTML must not block plain-text paste.
                         // Explicit file attachments still report permission/read failures.
                         require(files.isNotEmpty() || !hasExplicitAttachment) { failures.first() }
-                        activity.runOnUiThread { result.success(files) }
+                        activity.runOnUiThread {
+                            result.success(if (files.isNotEmpty() && warnings.isNotEmpty()) {
+                                mapOf("files" to files, "warnings" to warnings)
+                            } else files)
+                        }
                     } catch (error: Exception) {
                         activity.runOnUiThread { result.error("clipboard_read_failed", error.message, null) }
                     }
