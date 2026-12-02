@@ -14,7 +14,9 @@ import '../../../widgets/menu_text_selection_area.dart';
 import '../../../features/markdown/markdown_composer.dart';
 import '../../../features/matrix_html/matrix_html_parser.dart';
 import '../../../features/matrix_html/matrix_html_renderer.dart';
+import '../../../features/matrix_html/matrix_link_preview.dart';
 import '../../../features/matrix_html/matrix_link_router.dart';
+import '../matrix_link_widgets.dart';
 import '../message_text.dart';
 import '../link_preview.dart';
 import 'timeline_bubble_frame.dart';
@@ -35,6 +37,8 @@ class TimelineTextBubble extends ConsumerWidget {
   const TimelineTextBubble({
     super.key,
     required this.message,
+    this.roomId,
+    this.membersById = const {},
     required this.isMe,
     required this.isFirst,
     required this.isLast,
@@ -47,6 +51,8 @@ class TimelineTextBubble extends ConsumerWidget {
     this.onMessageJumpRequested,
   });
   final ChatMessage message;
+  final String? roomId;
+  final Map<String, Contact> membersById;
   final bool isMe;
   final bool isFirst;
   final bool isLast;
@@ -78,14 +84,20 @@ class TimelineTextBubble extends ConsumerWidget {
       color: isMe ? outgoingBubbleForeground(context) : colors.text,
       height: context.isMaterial ? 1.625 : 1.35,
     );
+    final standaloneMatrixLink = extractStandaloneMatrixLink(
+      content: message.content,
+      formattedBody: formattedBody,
+    );
     final previewTextSource = formattedBody == null || formattedBody.isEmpty
         ? message.content
         : matrixHtmlTextExcludingCode(formattedBody);
     final urlMatches = detectMessageUrls(previewTextSource);
     List<Uri> previewUris = [];
-    for (final match in urlMatches) {
-      if (matrixUserIdFromUri(match.uri) == null) {
-        previewUris.add(match.uri);
+    if (standaloneMatrixLink == null) {
+      for (final match in urlMatches) {
+        if (parseMatrixLink(match.uri) == null) {
+          previewUris.add(match.uri);
+        }
       }
     }
     const linkRouter = MatrixLinkRouter();
@@ -96,6 +108,25 @@ class TimelineTextBubble extends ConsumerWidget {
     final replyPreviewWidth = replyContent == null
         ? 0.0
         : _replyPreviewWidth(context, replyContent, isMe, maxBubbleWidth - 28);
+    final inlineAccent = isMe
+        ? outgoingBubbleForeground(context)
+        : colors.accent;
+    InlineSpan matrixLinkSpanBuilder(
+      MatrixLinkTarget target,
+      String displayText,
+      TextStyle spanStyle,
+    ) => buildMatrixInlineLinkSpan(
+      target: target,
+      displayText: displayText,
+      style: spanStyle,
+      accentColor: inlineAccent,
+      currentRoomId: roomId,
+      membersById: membersById,
+      messageIndex: messageIndex,
+      mentionDisplayNames: mentionDisplayNames,
+      onMessageJumpRequested: onMessageJumpRequested,
+      onMentionTap: onMentionTap,
+    );
     final senderHeader = !isMe && isFirst
         ? Padding(
             padding: const EdgeInsets.only(bottom: 3),
@@ -127,17 +158,34 @@ class TimelineTextBubble extends ConsumerWidget {
             ),
           )
         : null;
-    final linkColor = isMe ? outgoingBubbleForeground(context) : colors.accent;
+    final matrixLinkCard = standaloneMatrixLink == null
+        ? null
+        : MatrixLinkCard(
+            key: ValueKey('matrix-link-card:${message.id}'),
+            target: standaloneMatrixLink.target,
+            label: standaloneMatrixLink.label,
+            isMe: isMe,
+            width: math.min(maxBubbleWidth - 28, 340.0),
+            currentRoomId: roomId,
+            membersById: membersById,
+            messageIndex: messageIndex,
+            mentionDisplayNames: mentionDisplayNames,
+            onMessageJumpRequested: onMessageJumpRequested,
+            onMentionTap: onMentionTap,
+          );
     final hasReactions = reactions != null;
     final Widget content;
     if (hasReactions) {
-      Widget bodyText;
-      if (readerHtml != null) {
+      final Widget bodyText;
+      if (matrixLinkCard != null) {
+        bodyText = matrixLinkCard;
+      } else if (readerHtml != null) {
         bodyText = MatrixHtmlMessage(
           key: ValueKey('formatted-body:${message.id}'),
           html: readerHtml,
           style: textStyle,
-          accentColor: linkColor,
+          accentColor: inlineAccent,
+          matrixLinkSpanBuilder: matrixLinkSpanBuilder,
           mentionDisplayNames: mentionDisplayNames,
           onMentionTap: onMentionTap,
           minWidth: replyPreviewWidth,
@@ -145,21 +193,23 @@ class TimelineTextBubble extends ConsumerWidget {
           selectOnOpen: selecting,
         );
       } else {
-        bodyText = MessageText(
+        Widget plainText = MessageText(
           message.content,
           style: textStyle,
-          mentionColor: linkColor,
-          linkColor: linkColor,
+          mentionColor: inlineAccent,
+          linkColor: inlineAccent,
           onUrlTap: linkRouter.open,
+          matrixLinkSpanBuilder: matrixLinkSpanBuilder,
           mentionDisplayNames: mentionDisplayNames,
           mentionedUserIds: message.mentionedUserIds,
           onMentionTap: onMentionTap,
         );
         if (selecting) {
-          bodyText = MenuTextSelectionArea(child: bodyText);
+          plainText = MenuTextSelectionArea(child: plainText);
         } else if (selectable) {
-          bodyText = SelectionArea(child: bodyText);
+          plainText = SelectionArea(child: plainText);
         }
+        bodyText = plainText;
       }
       final bodyColumn = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,12 +246,23 @@ class TimelineTextBubble extends ConsumerWidget {
               isMe: isMe,
               onMessageJumpRequested: onMessageJumpRequested,
             ),
-          if (readerHtml != null)
+          if (matrixLinkCard != null)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                matrixLinkCard,
+                const SizedBox(height: 5),
+                SelectionContainer.disabled(child: metadata),
+              ],
+            )
+          else if (readerHtml != null)
             MatrixHtmlMessage(
               key: ValueKey('formatted-body:${message.id}'),
               html: readerHtml,
               style: textStyle,
-              accentColor: linkColor,
+              accentColor: inlineAccent,
+              matrixLinkSpanBuilder: matrixLinkSpanBuilder,
               mentionDisplayNames: mentionDisplayNames,
               onMentionTap: onMentionTap,
               trailingMetadata: metadata,
@@ -217,8 +278,9 @@ class TimelineTextBubble extends ConsumerWidget {
               metadata: metadata,
               maxWidth: maxBubbleWidth - 28,
               minWidth: replyPreviewWidth,
-              linkColor: linkColor,
+              linkColor: inlineAccent,
               onUrlTap: linkRouter.open,
+              matrixLinkSpanBuilder: matrixLinkSpanBuilder,
               mentionDisplayNames: mentionDisplayNames,
               mentionedUserIds: message.mentionedUserIds,
               onMentionTap: onMentionTap,

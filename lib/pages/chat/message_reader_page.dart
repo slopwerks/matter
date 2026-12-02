@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../widgets/material_list_detail.dart';
 
 import '../../features/matrix_html/matrix_html_renderer.dart';
+import 'matrix_link_widgets.dart';
 import '../../theme/material_theme.dart';
 import '../../theme/neu_colors.dart';
 import '../../widgets/floating_app_bar.dart';
@@ -86,6 +87,16 @@ class MessageReaderPage extends StatelessWidget {
                           html: html,
                           style: materialReaderTextStyle(Theme.of(context)),
                           accentColor: colors.accent,
+                          matrixLinkSpanBuilder:
+                              (target, displayText, spanStyle) =>
+                                  buildMatrixInlineLinkSpan(
+                                    target: target,
+                                    displayText: displayText,
+                                    style: spanStyle,
+                                    accentColor: colors.accent,
+                                    mentionDisplayNames: mentionDisplayNames,
+                                    onMentionTap: onMentionTap,
+                                  ),
                           mentionDisplayNames: mentionDisplayNames,
                           onMentionTap: onMentionTap,
                         ),
@@ -113,6 +124,16 @@ class MessageReaderPage extends StatelessWidget {
                           style: Theme.of(context).textTheme.bodyLarge!
                               .copyWith(height: 1.6),
                           accentColor: colors.accent,
+                          matrixLinkSpanBuilder:
+                              (target, displayText, spanStyle) =>
+                                  buildMatrixInlineLinkSpan(
+                                    target: target,
+                                    displayText: displayText,
+                                    style: spanStyle,
+                                    accentColor: colors.accent,
+                                    mentionDisplayNames: mentionDisplayNames,
+                                    onMentionTap: onMentionTap,
+                                  ),
                           mentionDisplayNames: mentionDisplayNames,
                           onMentionTap: onMentionTap,
                         ),

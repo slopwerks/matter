@@ -16,6 +16,7 @@ class TimelineAdaptiveTextMetadata extends ConsumerWidget {
   final double minWidth;
   final Color linkColor;
   final MessageUrlTapHandler? onUrlTap;
+  final MatrixLinkSpanBuilder? matrixLinkSpanBuilder;
   final Map<String, String> mentionDisplayNames;
   final List<String> mentionedUserIds;
   final MessageMentionTapHandler? onMentionTap;
@@ -33,6 +34,7 @@ class TimelineAdaptiveTextMetadata extends ConsumerWidget {
     this.minWidth = 0,
     required this.linkColor,
     this.onUrlTap,
+    this.matrixLinkSpanBuilder,
     this.mentionDisplayNames = const {},
     this.mentionedUserIds = const [],
     this.onMentionTap,
@@ -49,6 +51,7 @@ class TimelineAdaptiveTextMetadata extends ConsumerWidget {
         mentionColor: linkColor,
         linkColor: linkColor,
         onUrlTap: onUrlTap,
+        matrixLinkSpanBuilder: matrixLinkSpanBuilder,
         mentionDisplayNames: mentionDisplayNames,
         mentionedUserIds: mentionedUserIds,
         onMentionTap: onMentionTap,
