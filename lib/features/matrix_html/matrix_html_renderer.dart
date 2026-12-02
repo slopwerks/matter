@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../pages/chat/message_text.dart' show detectMessageUrls;
 import '../../providers/chat_provider.dart';
 import '../../theme/material_theme.dart';
 import '../../theme/neu_colors.dart';
@@ -28,6 +29,7 @@ class MatrixHtmlMessage extends StatefulWidget {
   final TextStyle style;
   final Color accentColor;
   final MatrixLinkHandler? onLinkTap;
+  final MatrixLinkSpanBuilder? matrixLinkSpanBuilder;
   final Map<String, String> mentionDisplayNames;
   final ValueChanged<String>? onMentionTap;
   final Widget? trailingMetadata;
@@ -46,6 +48,7 @@ class MatrixHtmlMessage extends StatefulWidget {
     required this.style,
     required this.accentColor,
     this.onLinkTap,
+    this.matrixLinkSpanBuilder,
     this.mentionDisplayNames = const {},
     this.onMentionTap,
     this.trailingMetadata,
@@ -97,6 +100,7 @@ class _MatrixHtmlMessageState extends State<MatrixHtmlMessage> {
       baseStyle: widget.style,
       accentColor: widget.accentColor,
       onLinkTap: widget.onLinkTap ?? const MatrixLinkRouter().open,
+      matrixLinkSpanBuilder: widget.matrixLinkSpanBuilder,
       mentionDisplayNames: widget.mentionDisplayNames,
       onMentionTap: widget.onMentionTap,
       gestureRecognizers: recognizers,
@@ -180,6 +184,7 @@ class _MatrixNodeRenderer {
   final TextStyle baseStyle;
   final Color accentColor;
   final MatrixLinkHandler onLinkTap;
+  final MatrixLinkSpanBuilder? matrixLinkSpanBuilder;
   final Map<String, String> mentionDisplayNames;
   final ValueChanged<String>? onMentionTap;
   final List<TapGestureRecognizer> gestureRecognizers;
@@ -196,6 +201,7 @@ class _MatrixNodeRenderer {
     required this.baseStyle,
     required this.accentColor,
     required this.onLinkTap,
+    this.matrixLinkSpanBuilder,
     required this.mentionDisplayNames,
     required this.onMentionTap,
     required this.gestureRecognizers,
@@ -562,6 +568,7 @@ class _MatrixNodeRenderer {
           : baseStyle,
       accentColor: accentColor,
       onLinkTap: onLinkTap,
+      matrixLinkSpanBuilder: matrixLinkSpanBuilder,
       mentionDisplayNames: mentionDisplayNames,
       onMentionTap: onMentionTap,
       gestureRecognizers: gestureRecognizers,
@@ -932,21 +939,23 @@ class _MatrixNodeRenderer {
 
   List<InlineSpan> _inlineSpans(
     List<MatrixHtmlNode> nodes,
-    TextStyle inherited,
-  ) {
+    TextStyle inherited, {
+    bool inCode = false,
+  }) {
     final spans = <InlineSpan>[];
     for (final node in nodes) {
       if (node is MatrixTextNode) {
-        spans.add(
-          TextSpan(
-            text: node.text.replaceAll(_blankLineRun, '\n'),
-            style: inherited,
-          ),
-        );
+        final cleaned = node.text.replaceAll(_blankLineRun, '\n');
+        if (!inCode && matrixLinkSpanBuilder != null) {
+          spans.addAll(_textNodeMatrixSpans(cleaned, inherited));
+        } else {
+          spans.add(TextSpan(text: cleaned, style: inherited));
+        }
         continue;
       }
       final element = node as MatrixElementNode;
       var style = inherited;
+      var childInCode = inCode;
       if (element.tag == 'strong' || element.tag == 'b') {
         style = style.copyWith(fontWeight: FontWeight.w800);
       } else if (element.tag == 'em' || element.tag == 'i') {
@@ -954,6 +963,7 @@ class _MatrixNodeRenderer {
       } else if (element.tag == 'del' || element.tag == 's') {
         style = style.copyWith(decoration: TextDecoration.lineThrough);
       } else if (element.tag == 'code') {
+        childInCode = true;
         style = AppTypography.monospaceOf(
           context,
           base: style,
@@ -975,7 +985,9 @@ class _MatrixNodeRenderer {
           );
         }
         if (revealedSpoilers.contains(element)) {
-          spans.addAll(_inlineSpans(element.children, style));
+          spans.addAll(
+            _inlineSpans(element.children, style, inCode: childInCode),
+          );
         } else {
           final concealedColor =
               style.color ?? Theme.of(context).colorScheme.onSurface;
@@ -1033,7 +1045,24 @@ class _MatrixNodeRenderer {
         final href = element.attributes['href'];
         if (href != null) {
           final uri = Uri.tryParse(href);
-          final mentionUserId = uri == null ? null : matrixUserIdFromUri(uri);
+          final target = uri == null ? null : parseMatrixLink(uri);
+          if (target != null &&
+              target is! MatrixUserLinkTarget &&
+              !childInCode &&
+              matrixLinkSpanBuilder != null) {
+            final built = matrixLinkSpanBuilder!(
+              target,
+              element.textContent,
+              style,
+            );
+            if (built != null) {
+              spans.add(built);
+              continue;
+            }
+          }
+          final mentionUserId = target is MatrixUserLinkTarget
+              ? target.userId
+              : null;
           final isMention = mentionUserId != null;
           TapGestureRecognizer? recognizer;
           if (isMention && onMentionTap != null) {
@@ -1067,7 +1096,40 @@ class _MatrixNodeRenderer {
           continue;
         }
       }
-      spans.addAll(_inlineSpans(element.children, style));
+      spans.addAll(_inlineSpans(element.children, style, inCode: childInCode));
+    }
+    return spans;
+  }
+
+  List<InlineSpan> _textNodeMatrixSpans(String text, TextStyle style) {
+    final builder = matrixLinkSpanBuilder;
+    if (builder == null || text.isEmpty) {
+      return [TextSpan(text: text, style: style)];
+    }
+    final matches = detectMessageUrls(text);
+    if (matches.isEmpty) {
+      return [TextSpan(text: text, style: style)];
+    }
+    final spans = <InlineSpan>[];
+    var offset = 0;
+    for (final match in matches) {
+      final target = parseMatrixLink(match.uri);
+      if (target == null || target is MatrixUserLinkTarget) continue;
+      final built = builder(target, match.text, style);
+      if (built == null) continue;
+      if (match.start > offset) {
+        spans.add(
+          TextSpan(text: text.substring(offset, match.start), style: style),
+        );
+      }
+      spans.add(built);
+      offset = match.end;
+    }
+    if (offset == 0) {
+      return [TextSpan(text: text, style: style)];
+    }
+    if (offset < text.length) {
+      spans.add(TextSpan(text: text.substring(offset), style: style));
     }
     return spans;
   }

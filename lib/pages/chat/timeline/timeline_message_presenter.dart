@@ -336,6 +336,8 @@ class TimelineMessagePresenter {
               )
             : TimelineTextBubble(
                 message: message,
+                roomId: roomId,
+                membersById: membersById,
                 isMe: isMe,
                 metadata: TimelineMessageMetadata(
                   message: message,

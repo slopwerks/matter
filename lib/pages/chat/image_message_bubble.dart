@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/matrix_html/matrix_html_renderer.dart';
 import '../../features/matrix_html/matrix_link_router.dart';
+import 'matrix_link_widgets.dart';
 import '../../features/storage/storage_models.dart';
 import '../../features/storage/storage_providers.dart';
 import '../../features/storage/storage_registry.dart';
@@ -796,6 +797,18 @@ class ImageMessageCaption extends StatelessWidget {
                   ? theme.colorScheme.onSurface
                   : colors.text,
             );
+    InlineSpan matrixLinkSpanBuilder(
+      MatrixLinkTarget target,
+      String displayText,
+      TextStyle spanStyle,
+    ) => buildMatrixInlineLinkSpan(
+      target: target,
+      displayText: displayText,
+      style: spanStyle,
+      accentColor: accent,
+      mentionDisplayNames: mentionDisplayNames,
+      onMentionTap: onMentionTap,
+    );
     return Container(
       key: const ValueKey('image-caption'),
       width: double.infinity,
@@ -805,6 +818,7 @@ class ImageMessageCaption extends StatelessWidget {
               html: formattedBody!,
               style: style,
               accentColor: accent,
+              matrixLinkSpanBuilder: matrixLinkSpanBuilder,
               mentionDisplayNames: mentionDisplayNames,
               onMentionTap: onMentionTap,
               selectable: selectable,
@@ -815,6 +829,7 @@ class ImageMessageCaption extends StatelessWidget {
               mentionColor: accent,
               linkColor: accent,
               onUrlTap: const MatrixLinkRouter().open,
+              matrixLinkSpanBuilder: matrixLinkSpanBuilder,
               mentionDisplayNames: mentionDisplayNames,
               mentionedUserIds: mentionedUserIds,
               onMentionTap: onMentionTap,

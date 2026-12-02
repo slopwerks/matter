@@ -3,13 +3,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../features/matrix_html/matrix_link_router.dart';
 
+export '../../features/matrix_html/matrix_link_router.dart'
+    show MatrixLinkSpanBuilder;
+
 final RegExp _mentionPattern = RegExp(
   r'(?<![\w@])@[A-Za-z0-9\u3400-\u9FFF._=\-/]+(?::[A-Za-z0-9.-]+)?',
   unicode: true,
 );
 
 final RegExp _urlCandidatePattern = RegExp(
-  r'''https?:\/\/[^\s<>"'，。！？；：、（）【】《》]+|(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}(?:(?:[/?#])[^\s<>"'，。！？；：、（）【】《》]*)?''',
+  r'''(?:https?:\/\/|matrix:)[^\s<>"'，。！？；：、（）【】《》]+|(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}(?:(?:[/?#])[^\s<>"'，。！？；：、（）【】《》]*)?''',
   caseSensitive: false,
 );
 
@@ -129,6 +132,7 @@ class MessageText extends StatefulWidget {
   final Color mentionColor;
   final Color? linkColor;
   final MessageUrlTapHandler? onUrlTap;
+  final MatrixLinkSpanBuilder? matrixLinkSpanBuilder;
   final Map<String, String> mentionDisplayNames;
   final List<String> mentionedUserIds;
   final MessageMentionTapHandler? onMentionTap;
@@ -143,6 +147,7 @@ class MessageText extends StatefulWidget {
     required this.mentionColor,
     this.linkColor,
     this.onUrlTap,
+    this.matrixLinkSpanBuilder,
     this.mentionDisplayNames = const {},
     this.mentionedUserIds = const [],
     this.onMentionTap,
@@ -176,6 +181,7 @@ class _MessageTextState extends State<MessageText> {
       mentionColor: widget.mentionColor,
       linkColor: widget.linkColor,
       onUrlTap: widget.onUrlTap,
+      matrixLinkSpanBuilder: widget.matrixLinkSpanBuilder,
       mentionDisplayNames: widget.mentionDisplayNames,
       mentionedUserIds: widget.mentionedUserIds,
       onMentionTap: widget.onMentionTap,
@@ -204,6 +210,7 @@ TextSpan messageTextSpan(
   required Color mentionColor,
   Color? linkColor,
   MessageUrlTapHandler? onUrlTap,
+  MatrixLinkSpanBuilder? matrixLinkSpanBuilder,
   Map<String, String> mentionDisplayNames = const {},
   List<String> mentionedUserIds = const [],
   MessageMentionTapHandler? onMentionTap,
@@ -254,8 +261,9 @@ TextSpan messageTextSpan(
         ),
       );
     } else if (token is _UrlToken) {
-      final mentionUserId = matrixUserIdFromUri(token.uri);
-      if (mentionUserId != null) {
+      final matrixTarget = parseMatrixLink(token.uri);
+      if (matrixTarget is MatrixUserLinkTarget) {
+        final mentionUserId = matrixTarget.userId;
         TapGestureRecognizer? recognizer;
         if (onMentionTap != null && gestureRecognizers != null) {
           recognizer = TapGestureRecognizer()
@@ -278,6 +286,14 @@ TextSpan messageTextSpan(
         );
         offset = token.end;
         continue;
+      }
+      if (matrixTarget != null && matrixLinkSpanBuilder != null) {
+        final built = matrixLinkSpanBuilder(matrixTarget, token.text, style);
+        if (built != null) {
+          children.add(built);
+          offset = token.end;
+          continue;
+        }
       }
       final color = linkColor ?? mentionColor;
       TapGestureRecognizer? recognizer;
@@ -351,6 +367,11 @@ List<MessageUrlMatch> detectMessageUrls(String text) {
 Uri? normalizeMessageUrl(String raw) {
   final value = raw.trim();
   if (value.isEmpty) return null;
+  if (value.length >= 7 && value.substring(0, 7).toLowerCase() == 'matrix:') {
+    final uri = Uri.tryParse(value);
+    if (uri == null || uri.scheme.toLowerCase() != 'matrix') return null;
+    return parseMatrixLink(uri) != null ? uri : null;
+  }
   final hasHttpScheme = RegExp(
     r'^https?://',
     caseSensitive: false,
@@ -363,7 +384,9 @@ Uri? normalizeMessageUrl(String raw) {
   final scheme = uri.scheme.toLowerCase();
   if (scheme != 'http' && scheme != 'https') return null;
   final host = uri.host.toLowerCase();
-  if (!hasHttpScheme && !_isCommonDomainHost(host)) return null;
+  if (!hasHttpScheme && host != 'matrix.to' && !_isCommonDomainHost(host)) {
+    return null;
+  }
 
   return uri.replace(scheme: scheme, host: host);
 }
