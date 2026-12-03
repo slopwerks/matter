@@ -85,6 +85,9 @@ class ChatDetailPage extends ConsumerStatefulWidget {
   final String? initialMessageId;
   final bool embedded;
   final bool nativeChatRoute;
+
+  /// The route was pushed from a search results page and can pop back to it.
+  final bool openedFromSearch;
   final bool paneVisible;
   final VoidCallback? onBack;
   static void openPanelAction(GlobalKey chatKey, RoomPanelAction action) {
@@ -130,6 +133,7 @@ class ChatDetailPage extends ConsumerStatefulWidget {
     this.initialMessageId,
     this.embedded = false,
     this.nativeChatRoute = false,
+    this.openedFromSearch = false,
     this.paneVisible = true,
     this.onBack,
     this.detailsPanelOpen = false,
@@ -2080,6 +2084,13 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     SearchNavigationSession? initialSearch,
   }) async {
     if (_searchRouteOpen) return;
+    if (initialSearch?.returnToSearch == true &&
+        widget.openedFromSearch &&
+        Navigator.of(context).canPop()) {
+      ref.read(searchNavigationProvider.notifier).close();
+      Navigator.of(context).pop();
+      return;
+    }
     final account = ref.read(activeUserIdProvider);
     final roomId = widget.roomId;
     _searchRouteOpen = true;
@@ -2119,7 +2130,13 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     ) async {
       if (!mounted) return false;
       if (result.roomId == widget.roomId) return _jumpToMessage(result.eventId);
-      return openSearchResult(context, ref, result, replace: true);
+      return openSearchResult(
+        context,
+        ref,
+        result,
+        replace: true,
+        waitForLocation: true,
+      );
     });
   }
 
@@ -4483,6 +4500,14 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
               onTap: () {
                 Navigator.of(sheetContext).pop();
                 openManagement();
+              },
+            ),
+            NeuSheetItem(
+              icon: Icons.collections_outlined,
+              label: '聊天资料',
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                unawaited(_openMessageSearch(sharedMedia: true));
               },
             ),
             NeuSheetItem(

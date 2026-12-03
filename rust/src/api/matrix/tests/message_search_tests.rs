@@ -4,7 +4,7 @@ use super::{
     backfill_message_search_with_client, insert_latest_search_result, message_matches_search_terms,
     message_search_index_query, message_search_room_key, message_search_terms,
     ordered_event_cache_chunk_ids, paginate_message_search_results, MessageSearchResult,
-    SEARCH_HISTORY_COMPLETE,
+    MEDIA_SEARCH_HISTORY_COMPLETE, SEARCH_HISTORY_COMPLETE,
 };
 use matrix_sdk::{
     ruma::{event_id, room_id, user_id},
@@ -982,10 +982,10 @@ async fn media_backfill_searches_video_without_waiting_for_text_index_migration(
     assert_eq!(page.results[0].event_id, "$video-old");
     assert!(page.history_complete);
     let room = client.get_room(room_id).unwrap();
-    SEARCH_HISTORY_COMPLETE
-        .lock()
-        .await
-        .remove(&message_search_room_key(&client, &room).unwrap());
+    let key = message_search_room_key(&client, &room).unwrap();
+    assert!(!SEARCH_HISTORY_COMPLETE.lock().await.contains(&key));
+    assert!(MEDIA_SEARCH_HISTORY_COMPLETE.lock().await.contains(&key));
+    MEDIA_SEARCH_HISTORY_COMPLETE.lock().await.remove(&key);
     server.verify_and_reset().await;
 }
 
@@ -1041,6 +1041,41 @@ async fn global_media_backfill_advances_rooms_without_waiting_for_the_first_to_f
         .await
         .remove(&scope);
     server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn global_media_backfill_skips_rooms_already_at_the_start() {
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .logged_in_with_token(
+            "1234".to_owned(),
+            user_id!("@global-media-empty:localhost").to_owned(),
+            "GLOBAL_MEDIA_EMPTY".into(),
+        )
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id!("!global-media-empty:localhost"))
+                .set_timeline_limited()
+                .set_timeline_prev_batch("empty-skip-older"),
+        )
+        .await;
+    server
+        .mock_room_messages()
+        .ok(RoomMessagesResponseTemplate::default())
+        .mock_once()
+        .mount()
+        .await;
+
+    let progress = super::search_history::backfill_media_search_with_client(&client, None)
+        .await
+        .unwrap();
+    assert_eq!(progress.loaded_events, 0);
+    assert!(progress.reached_start);
 }
 
 #[tokio::test(flavor = "multi_thread")]

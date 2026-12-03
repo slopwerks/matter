@@ -9,7 +9,6 @@ import '../../features/storage/storage_providers.dart';
 import '../../providers/auth_provider.dart';
 import '../../src/rust/api/matrix.dart' as rust;
 import '../../theme/tokens.dart';
-import '../../theme/neu_colors.dart';
 import 'file_message_bubble.dart';
 import 'image_media.dart';
 import 'image_message_loader.dart';
@@ -272,7 +271,7 @@ class _SearchMediaPreviewState extends ConsumerState<SearchMediaPreview> {
               return SpoilerImageCover(
                 hash: media.imageMetadata?.blurhash,
                 reason: media.imageMetadata?.spoilerReason,
-                color: context.neu.card,
+                color: context.tokens.surfaces.card,
                 onReveal: () => setState(() => _revealed = true),
               );
             }
@@ -334,7 +333,12 @@ class _SearchMediaPreviewState extends ConsumerState<SearchMediaPreview> {
                             padding: EdgeInsets.all(context.tokens.spacing.xs),
                             child: Text(
                               '${Duration(milliseconds: media.durationMs!).inMinutes}:${(Duration(milliseconds: media.durationMs!).inSeconds % 60).toString().padLeft(2, '0')}',
-                              style: Theme.of(context).textTheme.labelSmall,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                             ),
                           ),
                         ),

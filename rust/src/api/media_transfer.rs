@@ -102,6 +102,14 @@ impl MediaTransfer {
     pub fn cancel(&self) {
         self.cancelled.send_replace(true);
     }
+
+    pub(crate) fn cancellation(&self) -> watch::Receiver<bool> {
+        self.cancelled.subscribe()
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        *self.cancelled.borrow()
+    }
 }
 
 impl Default for MediaTransfer {
@@ -195,6 +203,26 @@ pub async fn download_media_source_to_file_with_progress(
         destination,
         Some(&sink),
         true,
+    )
+    .await
+}
+
+/// Download and decrypt small media previews in bounded memory. Unlike the
+/// file transfer above, this path keeps bytes on the Dart side and is used by
+/// cancellable thumbnail lanes.
+#[frb]
+pub async fn download_media_source_bytes_cancellable(
+    transfer: &MediaTransfer,
+    media_source_json: String,
+    max_size_bytes: i32,
+) -> Result<Vec<u8>, String> {
+    if transfer.is_cancelled() {
+        return Err("Media transfer cancelled.".to_string());
+    }
+    super::matrix::media_download::download_media_source_bytes_cancellable(
+        media_source_json,
+        max_size_bytes,
+        transfer,
     )
     .await
 }

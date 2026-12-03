@@ -89,7 +89,12 @@ pub(super) async fn search_messages_with_client(
             }
         };
         let key = message_search_room_key(client, &room)?;
-        history_complete &= cache_complete && SEARCH_HISTORY_COMPLETE.lock().await.contains(&key);
+        let history_complete_marker = if filters.kind.is_some() {
+            MEDIA_SEARCH_HISTORY_COMPLETE.lock().await.contains(&key)
+        } else {
+            SEARCH_HISTORY_COMPLETE.lock().await.contains(&key)
+        };
+        history_complete &= cache_complete && history_complete_marker;
         let is_dm = match room.is_direct().await {
             Ok(true) => true,
             Ok(false) | Err(_) => is_dm_by_members(&room).await,
@@ -129,7 +134,7 @@ pub(super) async fn search_messages_with_client(
             if !message_search_is_current(&search_key, search_generation).await {
                 return Err(message_search_cancelled());
             }
-            let started = std::time::Instant::now();
+            let started = search_metrics::start();
             let searched = room
                 .search(&index_query, batch_size, Some(raw_offset))
                 .await;
@@ -154,7 +159,7 @@ pub(super) async fn search_messages_with_client(
             room_succeeded = true;
             let raw_exhausted = event_ids.len() < batch_size;
             raw_offset = raw_offset.saturating_add(event_ids.len());
-            let batch_started = std::time::Instant::now();
+            let batch_started = search_metrics::start();
             let hydrated = search_hydration::HydrationContext {
                 client,
                 room: &room,
@@ -213,7 +218,7 @@ pub(super) async fn search_messages_with_client(
         }
     }
 
-    let started = std::time::Instant::now();
+    let started = search_metrics::start();
     let mut results = results
         .into_values()
         .map(|(result, _, _)| result)

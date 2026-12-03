@@ -9,7 +9,7 @@ import '../../features/storage/storage_download_policy.dart';
 import '../../features/storage/storage_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
-import '../../src/rust/api/matrix.dart' as rust;
+import '../../src/rust/api/media_transfer.dart' as rust_transfer;
 import 'cached_chat_image.dart';
 import 'chat_media_source.dart';
 import 'media_preparation.dart';
@@ -67,6 +67,24 @@ class ImageMessageLoader extends ChangeNotifier {
 
   int? get thumbnailWidth => _thumbnailWidth;
   int? get thumbnailHeight => _thumbnailHeight;
+
+  Future<Uint8List> _downloadBytes(
+    MediaPreparation preparation,
+    String mediaSourceJson,
+    int maxSizeBytes,
+  ) async {
+    final transfer = rust_transfer.MediaTransfer();
+    final detach = preparation.onCancel(transfer.cancel);
+    try {
+      return await rust_transfer.downloadMediaSourceBytesCancellable(
+        transfer: transfer,
+        mediaSourceJson: mediaSourceJson,
+        maxSizeBytes: maxSizeBytes,
+      );
+    } finally {
+      detach();
+    }
+  }
 
   String? get resolvedUrl => _resolvedUrl;
   Uint8List? get decryptedBytes => _decryptedBytes;
@@ -270,9 +288,10 @@ class ImageMessageLoader extends ChangeNotifier {
             owner: owner,
             load: () async {
               preparation.throwIfCancelled();
-              final bytes = await rust.downloadMediaSourceBytes(
-                mediaSourceJson: key,
-                maxSizeBytes: stickerByteLimit!,
+              final bytes = await _downloadBytes(
+                preparation,
+                key,
+                stickerByteLimit!,
               );
               preparation.throwIfCancelled();
               return prepareDecryptedMediaSource(bytes, filename);
@@ -305,9 +324,10 @@ class ImageMessageLoader extends ChangeNotifier {
             : await cachedChatImageBytes(ref, resolved, source.roomId);
         if (!isCurrent()) return;
         if (stickerBytes == null) {
-          stickerBytes = await rust.downloadMediaSourceBytes(
-            mediaSourceJson: source.mediaSourceJson ?? jsonEncode(imageUrl),
-            maxSizeBytes: stickerByteLimit,
+          stickerBytes = await _downloadBytes(
+            preparation,
+            source.mediaSourceJson ?? jsonEncode(imageUrl),
+            stickerByteLimit,
           );
           if (!isCurrent()) return;
           if (resolved != null) {
@@ -334,9 +354,10 @@ class ImageMessageLoader extends ChangeNotifier {
         _encryptedLoadFailed = false;
         Uint8List bytes;
         if (accountKey == null || kIsWeb) {
-          bytes = await rust.downloadMediaSourceBytes(
-            mediaSourceJson: mediaSourceJson,
-            maxSizeBytes: maxImageBytes,
+          bytes = await _downloadBytes(
+            preparation,
+            mediaSourceJson,
+            maxImageBytes,
           );
         } else {
           final prepared = await prepareChatMediaSource(

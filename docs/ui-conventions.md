@@ -232,10 +232,12 @@ categories and restoration data. Shared media consumes loaded search pages first
 then backfills one history batch at a time, continuing near the list end or via
 an explicit action. Completion and recoverable failures are distinguished from
 an incomplete history with no matches.
-Category queries filter the SDK event cache in batches before building previews,
-rather than hydrating every full-text index hit. Their history backfill bypasses
-legacy text-index migration; keyword searches without a category retain the
-full-text index path. Both paths share the same event cache and history cursor.
+Category queries read the SDK event cache chunk by chunk and filter candidates
+before building previews, rather than hydrating every full-text index hit.
+Media history backfills also feed the Tantivy index because they advance the
+shared event-cache cursor, but track completion separately so they never skip
+the legacy cached-index migration. Keyword searches without a category retain
+the full-text index path and share the same event cache and history cursor.
 
 Opening a search hit in chat keeps its query, filters, scope and loaded results
 in an account-bound navigation session. A floating toolbar above the composer

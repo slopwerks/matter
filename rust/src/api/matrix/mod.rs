@@ -256,7 +256,7 @@ mod typing;
 use typing::live_room_subscription;
 #[cfg(test)]
 use typing::take_typing_task_for_owner;
-mod media_download;
+pub(crate) mod media_download;
 #[cfg(test)]
 use media_download::append_media_chunk;
 #[cfg(test)]

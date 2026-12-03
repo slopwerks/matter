@@ -1,9 +1,6 @@
 //! Request-scoped search hydration: cheap cache hits, bounded remote misses.
 
-use std::{
-    collections::{HashMap, HashSet},
-    time::Instant,
-};
+use std::collections::{HashMap, HashSet};
 
 use futures_util::{
     future::{BoxFuture, FutureExt, Shared},
@@ -17,8 +14,8 @@ use matrix_sdk::{
 use tokio::sync::Mutex;
 
 use super::{
-    app_log, message_search_is_current, search_result_from_event, MessageSearchFilters,
-    MessageSearchResult,
+    app_log, message_search_is_current, search_metrics, search_result_from_event,
+    MessageSearchFilters, MessageSearchResult,
 };
 
 const CONCURRENCY: usize = 8;
@@ -100,12 +97,12 @@ impl HydrationContext<'_> {
     }
 
     async fn convert(&self, event: TimelineEvent, hydration_us: u64, cached: bool) -> Candidate {
-        let converting = Instant::now();
+        let converting = search_metrics::start();
         let result = search_result_from_event(self, event, None).await;
         Candidate {
             result,
             hydration_us,
-            conversion_us: converting.elapsed().as_micros().min(u64::MAX as u128) as u64,
+            conversion_us: search_metrics::elapsed_us(converting),
             attempted: true,
             cache_hit: cached,
             remote_fetch: !cached,
@@ -125,12 +122,12 @@ impl HydrationContext<'_> {
                 results.push(Candidate::cancelled());
                 continue;
             }
-            let started = Instant::now();
+            let started = search_metrics::start();
             let cached = match cache {
                 Some(cache) => cache.find_event(&id).await.map_err(matrix_sdk::Error::from),
                 None => Ok(None),
             };
-            let hydration_us = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
+            let hydration_us = search_metrics::elapsed_us(started);
             match cached {
                 Ok(Some(event)) => results.push(self.convert(event, hydration_us, true).await),
                 Ok(None) => missing.push((id, hydration_us)),
@@ -156,15 +153,11 @@ impl HydrationContext<'_> {
                 if !self.current().await {
                     return Candidate::cancelled();
                 }
-                let started = Instant::now();
+                let started = search_metrics::start();
                 match self.room.event(&id, None).await {
                     Ok(event) => {
-                        self.convert(
-                            event,
-                            cache_us + started.elapsed().as_micros().min(u64::MAX as u128) as u64,
-                            false,
-                        )
-                        .await
+                        self.convert(event, cache_us + search_metrics::elapsed_us(started), false)
+                            .await
                     }
                     Err(error) => {
                         app_log(
@@ -174,8 +167,7 @@ impl HydrationContext<'_> {
                         );
                         Candidate {
                             result: None,
-                            hydration_us: cache_us
-                                + started.elapsed().as_micros().min(u64::MAX as u128) as u64,
+                            hydration_us: cache_us + search_metrics::elapsed_us(started),
                             conversion_us: 0,
                             attempted: true,
                             cache_hit: false,

@@ -15,6 +15,20 @@ fn fixture(parent: &Path, size: u64) -> (NamedTempFile, MediaSource) {
     (encrypted, source)
 }
 
+#[tokio::test]
+async fn cancelled_thumbnail_download_does_not_require_a_client() {
+    let transfer = MediaTransfer::new();
+    transfer.cancel();
+    let error = download_media_source_bytes_cancellable(
+        &transfer,
+        "mxc://example.org/media".to_string(),
+        1024,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("cancelled"));
+}
+
 #[test]
 fn decrypts_more_than_16_mb_in_files_and_deletes_ciphertext() {
     let directory = tempfile::tempdir().unwrap();

@@ -1111,6 +1111,7 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
       selectedEventId: results.first.eventId,
       hasMore: page?.hasMore ?? false,
       historyComplete: page?.historyComplete ?? false,
+      returnToSearch: true,
       terms: page?.terms ?? _terms,
     );
     return NotificationListener<ScrollNotification>(

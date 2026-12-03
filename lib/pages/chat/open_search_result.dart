@@ -14,6 +14,7 @@ Future<bool> openSearchResult(
   rust.MessageSearchResult result, {
   bool replace = false,
   bool waitForReturn = false,
+  bool waitForLocation = false,
 }) async {
   final account = ref.read(activeUserIdProvider);
   final session = ref.read(searchNavigationProvider).session;
@@ -48,11 +49,17 @@ Future<bool> openSearchResult(
         isMuted: false,
         roomState: 'joined',
       );
+  final location = waitForLocation
+      ? ref
+            .read(searchNavigationProvider.notifier)
+            .expectLocation(result.roomId, result.eventId)
+      : null;
   if (ref
           .read(desktopRoomNavigationProvider)
           .open
           ?.call(destination, messageId: result.eventId) ??
       false) {
+    if (location != null) return await location;
     return true;
   }
   final route = MaterialPageRoute<void>(
@@ -64,6 +71,7 @@ Future<bool> openSearchResult(
       avatarEventId: destination.avatarEventId,
       isDm: destination.roomType == 'dm',
       initialMessageId: result.eventId,
+      openedFromSearch: true,
     ),
   );
   if (replace) {
@@ -72,5 +80,6 @@ Future<bool> openSearchResult(
     final returned = Navigator.of(context).push(route);
     if (waitForReturn) await returned;
   }
+  if (location != null) return await location;
   return true;
 }

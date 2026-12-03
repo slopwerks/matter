@@ -10,7 +10,7 @@ pub(super) async fn search(
     target: usize,
     metrics: &mut search_metrics::SearchMetrics,
 ) -> Result<Vec<search_hydration::HydratedResult>, String> {
-    let started = std::time::Instant::now();
+    let started = search_metrics::start();
     let (cache, _handles) = context.room.event_cache().await.map_err(|error| {
         api_err(
             "search",
@@ -70,9 +70,10 @@ pub(super) async fn search(
         }
     }
     metrics.phase("media_cache_read", started);
-    let filtering = std::time::Instant::now();
+    let filtering = search_metrics::start();
     let mut originals = HashMap::new();
-    let mut edits: HashMap<_, Vec<TimelineEvent>> = HashMap::new();
+    let mut edits: HashMap<_, Vec<(TimelineEvent, matrix_sdk::ruma::MilliSecondsSinceUnixEpoch)>> =
+        HashMap::new();
     for (index, event) in events.into_values().enumerate() {
         if index % 128 == 0
             && !message_search_is_current(context.search_key, context.generation).await
@@ -90,24 +91,25 @@ pub(super) async fn search(
         let Some(original) = message.as_original() else {
             continue;
         };
+        let timestamp = original.origin_server_ts;
         if let Some(Relation::Replacement(replacement)) = &original.content.relates_to {
             edits
                 .entry(replacement.event_id.clone())
                 .or_default()
-                .push(event);
+                .push((event, timestamp));
         } else {
-            originals.insert(original.event_id.clone(), event);
+            originals.insert(original.event_id.clone(), (event, timestamp));
         }
     }
     let mut candidates = Vec::new();
-    for (id, original) in originals {
+    for (id, (original, timestamp)) in originals {
         if !message_search_is_current(context.search_key, context.generation).await {
             return Err(message_search_cancelled());
         }
         let latest_edit = edits.remove(&id).and_then(|edits| {
             edits
                 .into_iter()
-                .filter(|edit| {
+                .filter(|(edit, _)| {
                     matrix_sdk_base::check_validity_of_replacement_events(
                         original.raw(),
                         original.encryption_info().map(|info| &**info),
@@ -116,13 +118,16 @@ pub(super) async fn search(
                     )
                     .is_ok()
                 })
-                .max_by(|left, right| {
-                    left.timestamp
-                        .cmp(&right.timestamp)
+                .max_by(|(left, left_timestamp), (right, right_timestamp)| {
+                    left_timestamp
+                        .cmp(right_timestamp)
                         .then_with(|| left.event_id().cmp(&right.event_id()))
                 })
         });
-        let selected = latest_edit.as_ref().unwrap_or(&original);
+        let selected = latest_edit
+            .as_ref()
+            .map(|(event, _)| event)
+            .unwrap_or(&original);
         let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(message))) =
             selected.raw().deserialize()
         else {
@@ -136,12 +141,7 @@ pub(super) async fn search(
             _ => message.content.clone(),
         };
         if !context.filters.matches_content(&content)
-            || !context.filters.matches_timestamp(
-                original
-                    .timestamp
-                    .map(|ts| u64::from(ts.0))
-                    .unwrap_or_default(),
-            )
+            || !context.filters.matches_timestamp(u64::from(timestamp.0))
             || context
                 .filters
                 .sender_id
@@ -155,18 +155,18 @@ pub(super) async fn search(
         {
             continue;
         }
-        candidates.push((original.timestamp, id, selected.clone()));
+        candidates.push((timestamp, id, selected.clone()));
     }
     candidates.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| right.1.cmp(&left.1)));
     metrics.phase("media_cache_filter", filtering);
     metrics.count("media_candidates", candidates.len());
     let mut results = Vec::new();
-    let converting = std::time::Instant::now();
+    let converting = search_metrics::start();
     for (timestamp, _, event) in candidates {
         if !message_search_is_current(context.search_key, context.generation).await {
             return Err(message_search_cancelled());
         }
-        if let Some(result) = search_result_from_event(context, event, timestamp).await {
+        if let Some(result) = search_result_from_event(context, event, Some(timestamp)).await {
             results.push(result);
             if results.len() >= target {
                 break;

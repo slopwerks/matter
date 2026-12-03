@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../src/rust/api/matrix.dart' as rust;
@@ -15,6 +17,7 @@ class SearchNavigationSession {
     required this.selectedEventId,
     required this.hasMore,
     required this.historyComplete,
+    this.returnToSearch = false,
     this.terms = const [],
     this.scrollOffset = 0,
   }) : results = List.unmodifiable(results);
@@ -28,6 +31,10 @@ class SearchNavigationSession {
   final String selectedEventId;
   final bool hasMore;
   final bool historyComplete;
+
+  /// True when the session was started by an on-screen search page, so the
+  /// chat can return to that route instead of stacking another search page.
+  final bool returnToSearch;
   final List<String> terms;
   final double scrollOffset;
 
@@ -51,6 +58,7 @@ class SearchNavigationSession {
     selectedEventId: result.eventId,
     hasMore: hasMore,
     historyComplete: historyComplete,
+    returnToSearch: returnToSearch,
     terms: terms,
     scrollOffset: scrollOffset ?? this.scrollOffset,
   );
@@ -66,6 +74,7 @@ class SearchNavigationSession {
         selectedEventId: selectedEventId,
         hasMore: page.hasMore,
         historyComplete: page.historyComplete,
+        returnToSearch: returnToSearch,
         terms: page.terms,
         scrollOffset: scrollOffset,
       );
@@ -88,6 +97,8 @@ class SearchNavigationState {
 class SearchNavigationController extends Notifier<SearchNavigationState> {
   int _generation = 0;
   bool _historyNoticeShown = false;
+  ({String roomId, String eventId, Completer<bool> completer})?
+  _pendingLocation;
 
   @override
   SearchNavigationState build() {
@@ -100,13 +111,51 @@ class SearchNavigationController extends Notifier<SearchNavigationState> {
   void start(SearchNavigationSession session) {
     _generation++;
     _historyNoticeShown = false;
+    _cancelPendingLocation();
     state = SearchNavigationState(session: session);
   }
 
   void close() {
     _generation++;
     _historyNoticeShown = false;
+    _cancelPendingLocation();
     state = const SearchNavigationState();
+  }
+
+  Future<bool> expectLocation(
+    String roomId,
+    String eventId, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    _cancelPendingLocation();
+    final completer = Completer<bool>();
+    _pendingLocation = (roomId: roomId, eventId: eventId, completer: completer);
+    try {
+      return await completer.future.timeout(timeout, onTimeout: () => false);
+    } finally {
+      if (identical(_pendingLocation?.completer, completer)) {
+        _pendingLocation = null;
+      }
+    }
+  }
+
+  void _resolvePendingLocation(String roomId, String eventId, bool located) {
+    final pending = _pendingLocation;
+    if (pending == null ||
+        pending.roomId != roomId ||
+        pending.eventId != eventId) {
+      return;
+    }
+    _pendingLocation = null;
+    if (!pending.completer.isCompleted) pending.completer.complete(located);
+  }
+
+  void _cancelPendingLocation() {
+    final pending = _pendingLocation;
+    _pendingLocation = null;
+    if (pending != null && !pending.completer.isCompleted) {
+      pending.completer.complete(false);
+    }
   }
 
   bool claimHistoryNotice(String roomId, String eventId) {
@@ -121,6 +170,7 @@ class SearchNavigationController extends Notifier<SearchNavigationState> {
   }
 
   void reportLocation(String roomId, String eventId, bool located) {
+    _resolvePendingLocation(roomId, eventId, located);
     final session = state.session;
     if (session?.selectedRoomId != roomId ||
         session?.selectedEventId != eventId) {

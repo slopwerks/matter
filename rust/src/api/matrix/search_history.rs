@@ -14,7 +14,7 @@ pub(super) async fn load_older_search_history(
             format!("Failed to open the room search cache: {error}"),
         )
     })?;
-    let started = std::time::Instant::now();
+    let started = search_metrics::start();
     let outcome = room_cache
         .pagination()
         .run_backwards_once(SEARCH_HISTORY_BATCH_SIZE)
@@ -225,12 +225,15 @@ pub(super) async fn backfill_media_search_with_client(
         let key = message_search_room_key(client, room)?;
         let lock = message_search_backfill_lock(&key).await;
         let _guard = lock.lock().await;
-        if SEARCH_HISTORY_COMPLETE.lock().await.contains(&key) {
+        if MEDIA_SEARCH_HISTORY_COMPLETE.lock().await.contains(&key) {
             continue;
         }
-        let (reached_start, count) = load_older_search_history(client, room, false).await?;
+        // Media pages advance the same EventCache cursor as keyword search, so
+        // they must also feed Tantivy. Otherwise a later full-text backfill
+        // would resume from the advanced cursor and permanently miss them.
+        let (reached_start, count) = load_older_search_history(client, room, true).await?;
         if reached_start {
-            SEARCH_HISTORY_COMPLETE.lock().await.insert(key);
+            MEDIA_SEARCH_HISTORY_COMPLETE.lock().await.insert(key);
         }
         if !room_scoped {
             SEARCH_CACHE_BACKFILL_PROGRESS
@@ -239,6 +242,11 @@ pub(super) async fn backfill_media_search_with_client(
                 .insert(scope.clone(), (index + 1) % rooms.len());
         }
         metrics.count("loaded_events", count);
+        if !room_scoped && count == 0 && reached_start {
+            // An empty room is already at its beginning; rotate to the next
+            // room instead of making the caller retry the same empty page.
+            continue;
+        }
         return Ok(MessageSearchBackfill {
             loaded_events: count.min(u32::MAX as usize) as u32,
             reached_start: reached_start && room_scoped,
