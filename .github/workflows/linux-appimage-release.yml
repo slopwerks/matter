@@ -77,11 +77,12 @@ jobs:
           chmod +x appimagetool-x86_64.AppImage
           ./appimagetool-x86_64.AppImage build/custom/linux-appimage
 
+      # TODO: Do we sign this?
+
       # v7 is required for `archive: false` support.
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Matter-x86_64.AppImage
           path: ./Matter-x86_64.AppImage
           if-no-files-found: error
           archive: false
