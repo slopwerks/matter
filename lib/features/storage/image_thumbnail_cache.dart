@@ -8,7 +8,7 @@ import 'package:image/image.dart' as img;
 import '../diagnostics/media_diagnostics.dart';
 
 String imageThumbnailCacheKey(String key, int? width, int? height) =>
-    'preview_v1_${width ?? 0}x${height ?? 0}_$key';
+    'preview_v1_${width != null && width > 0 ? width : 0}x${height != null && height > 0 ? height : 0}_$key';
 
 /// Disk thumbnails are generated once, with one conversion active at a time.
 /// Downloads stay concurrent; only codec/PNG work joins this queue.
@@ -47,6 +47,8 @@ class ImageThumbnailCache {
     int? width,
     int? height,
   }) {
+    width = width != null && width > 0 ? width : null;
+    height = height != null && height > 0 ? height : null;
     final resizedKey = imageThumbnailCacheKey(key, width, height);
     return _pending.putIfAbsent(
       resizedKey,
@@ -68,10 +70,6 @@ class ImageThumbnailCache {
               width,
               height,
             );
-            if (identical(result, original)) {
-              if (_unchanged.length >= 512) _unchanged.clear();
-              _unchanged[resizedKey] = original;
-            }
             return result;
           }).whenComplete(() {
             _pending.remove(resizedKey);
@@ -135,13 +133,19 @@ class ImageThumbnailCache {
           reason = reported as String;
         }
       } else {
-        png = await compute(_thumbnailBytes, (
+        final result = await compute(_thumbnailBytes, (
           await original.file.readAsBytes(),
           width,
           height,
         ), debugLabel: 'sticker_thumbnail');
+        png = result.bytes;
+        reason = result.reason;
       }
       if (png == null) {
+        if (reason == 'animated' || reason == 'already_small') {
+          if (_unchanged.length >= 512) _unchanged.clear();
+          _unchanged[key] = original;
+        }
         logMediaCacheTrace(
           url: original.originalUrl,
           stage: 'retain_$reason',
@@ -181,14 +185,17 @@ class ImageThumbnailCache {
 }
 
 /// Runs in a worker isolate on mobile/desktop. Only encoded bytes cross back.
-Uint8List? _thumbnailBytes((Uint8List, int?, int?) request) {
+({Uint8List? bytes, String reason}) _thumbnailBytes(
+  (Uint8List, int?, int?) request,
+) {
   final (bytes, width, height) = request;
   final decoder = img.findDecoderForData(bytes);
   final info = decoder?.startDecode(bytes);
   // Inspect the frame count before decoding pixels: never flatten animation.
-  if (info == null || info.numFrames > 1) return null;
+  if (info == null) return (bytes: null, reason: 'decode_failed');
+  if (info.numFrames > 1) return (bytes: null, reason: 'animated');
   var image = decoder!.decodeFrame(0);
-  if (image == null) return null;
+  if (image == null) return (bytes: null, reason: 'decode_failed');
   if (image.exif.imageIfd.hasOrientation &&
       image.exif.imageIfd.orientation != 1) {
     image = img.bakeOrientation(image);
@@ -198,12 +205,12 @@ Uint8List? _thumbnailBytes((Uint8List, int?, int?) request) {
     if (width != null) width / image.width,
     if (height != null) height / image.height,
   ].reduce((a, b) => a < b ? a : b);
-  if (scale >= 1) return null;
+  if (scale >= 1) return (bytes: null, reason: 'already_small');
   final resized = img.copyResize(
     image,
     width: (image.width * scale).round().clamp(1, image.width),
     height: (image.height * scale).round().clamp(1, image.height),
     interpolation: img.Interpolation.average,
   );
-  return img.encodePng(resized, level: 1);
+  return (bytes: img.encodePng(resized, level: 1), reason: 'generated');
 }

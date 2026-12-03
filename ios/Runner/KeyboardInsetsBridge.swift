@@ -1,9 +1,24 @@
 import Flutter
 import UIKit
+import GameController
+
+/// The channel retains this proxy, not the bridge that owns the channel.
+private final class WeakKeyboardInsetsHandler: NSObject, FlutterStreamHandler {
+  weak var bridge: KeyboardInsetsBridge?
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    bridge?.onListen(withArguments: arguments, eventSink: events)
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    bridge?.onCancel(withArguments: arguments)
+  }
+}
 
 /// UIKit completion, rather than a guessed pause in intermediate inset updates.
 final class KeyboardInsetsBridge: NSObject, FlutterStreamHandler {
   private let channel: FlutterEventChannel
+  private let stateChannel: FlutterMethodChannel
   private let viewController: () -> UIViewController?
   private let notifications: NotificationCenter
   private var observers: [NSObjectProtocol] = []
@@ -17,10 +32,24 @@ final class KeyboardInsetsBridge: NSObject, FlutterStreamHandler {
     viewController: @escaping () -> UIViewController?
   ) {
     channel = FlutterEventChannel(name: "moe.aks.matter/keyboard_insets", binaryMessenger: messenger)
+    stateChannel = FlutterMethodChannel(name: "moe.aks.matter/keyboard_state", binaryMessenger: messenger)
     self.viewController = viewController
     self.notifications = notifications
     super.init()
-    channel.setStreamHandler(self)
+    let handler = WeakKeyboardInsetsHandler()
+    handler.bridge = self
+    channel.setStreamHandler(handler)
+    stateChannel.setMethodCallHandler { call, result in
+      guard call.method == "hasHardwareKeyboard" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      if #available(iOS 14.0, *) {
+        result(GCKeyboard.coalesced != nil)
+      } else {
+        result(false)
+      }
+    }
     for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillShowNotification,
                  UIResponder.keyboardWillHideNotification] {
       observers.append(notifications.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
@@ -99,8 +128,13 @@ final class KeyboardInsetsBridge: NSObject, FlutterStreamHandler {
     return nil
   }
 
-  deinit {
-    for observer in observers { notifications.removeObserver(observer) }
+  func dispose() {
     channel.setStreamHandler(nil)
+    stateChannel.setMethodCallHandler(nil)
+    sink = nil
+    for observer in observers { notifications.removeObserver(observer) }
+    observers.removeAll()
   }
+
+  deinit { dispose() }
 }

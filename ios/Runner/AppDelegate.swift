@@ -9,6 +9,12 @@ import UniformTypeIdentifiers
   private var audioPlaybackBridge: AudioPlaybackBridge?
   private var keyboardInsetsBridge: KeyboardInsetsBridge?
 
+  override func applicationWillTerminate(_ application: UIApplication) {
+    keyboardInsetsBridge?.dispose()
+    keyboardInsetsBridge = nil
+    super.applicationWillTerminate(application)
+  }
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?

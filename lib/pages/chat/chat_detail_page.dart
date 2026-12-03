@@ -420,7 +420,8 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
       _inputPanelMode = mode;
     });
     if (transitionToKeyboard &&
-        defaultTargetPlatform == TargetPlatform.android &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS) &&
         MediaQuery.viewInsetsOf(context).bottom <= 0) {
       unawaited(_checkHardwareKeyboard(_keyboardHandoffGeneration));
     }
@@ -428,9 +429,13 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
 
   Future<void> _checkHardwareKeyboard(int generation) async {
     try {
-      final suppressed = await const MethodChannel(
-        'moe.aks.matter/keyboard_state',
-      ).invokeMethod<bool>('isSoftKeyboardSuppressed');
+      final suppressed =
+          await const MethodChannel('moe.aks.matter/keyboard_state')
+              .invokeMethod<bool>(
+                defaultTargetPlatform == TargetPlatform.iOS
+                    ? 'hasHardwareKeyboard'
+                    : 'isSoftKeyboardSuppressed',
+              );
       if (!mounted ||
           generation != _keyboardHandoffGeneration ||
           suppressed != true ||
@@ -444,7 +449,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
         _keyboardHandoffCheckScheduled = false;
       });
     } on MissingPluginException {
-      // Platforms without this Android capability use native IME completion.
+      // Platforms without a hardware query use native IME completion.
     } on PlatformException {
       // A failed capability query is not evidence that the IME is suppressed.
     }
@@ -530,23 +535,26 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     widget.onRegisterRoomDetailsHandler?.call(_handleRoomDetailsChanged);
     if (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS) {
+      void applyKeyboardState(AsyncValue<dynamic> next) {
+        if (next.hasError) {
+          _nativeKeyboardInsets = false;
+          return;
+        }
+        final event = next.asData?.value;
+        if (event is! Map) return;
+        _nativeKeyboardInsets = true;
+        _keyboardAnimating = event['animating'] == true;
+        _settledKeyboardPixels = (event['height'] as num?)?.toDouble();
+      }
+
+      applyKeyboardState(ref.read(keyboardInsetsProvider));
       _keyboardInsetsSubscription = ref.listenManual(keyboardInsetsProvider, (
         _,
         next,
       ) {
         if (!mounted) return;
-        if (next.hasError) {
-          setState(() => _nativeKeyboardInsets = false);
-          return;
-        }
-        final event = next.asData?.value;
-        if (event is! Map) return;
-        setState(() {
-          _nativeKeyboardInsets = true;
-          _keyboardAnimating = event['animating'] == true;
-          _settledKeyboardPixels = (event['height'] as num?)?.toDouble();
-        });
-      }, fireImmediately: true);
+        setState(() => applyKeyboardState(next));
+      });
     }
     WidgetsBinding.instance.addObserver(this);
     _roomName = widget.roomName;

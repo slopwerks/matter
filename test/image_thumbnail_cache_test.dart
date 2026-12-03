@@ -236,6 +236,62 @@ void main() {
     expect(cache.writes, 0);
   });
 
+  test(
+    'non-positive dimensions use the same preview as absent dimensions',
+    () async {
+      final result = await ImageThumbnailCache().resize(
+        cache,
+        original,
+        key: 'mxc://test/sticker',
+        width: 0,
+        height: 20,
+      );
+      final decoded = img.decodeImage(await result.file.readAsBytes())!;
+      expect(decoded.width, 40);
+      expect(decoded.height, 20);
+      expect(
+        imageThumbnailCacheKey('x', 0, -1),
+        imageThumbnailCacheKey('x', null, null),
+      );
+    },
+  );
+
+  test(
+    'transient native conversion failure is retried for the same original',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      const channel = MethodChannel('moe.aks.matter/image_thumbnail');
+      var calls = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+            calls++;
+            return calls == 1
+                ? {'bytes': null, 'reason': 'decode_failed'}
+                : {
+                    'bytes': img.encodePng(img.Image(width: 4, height: 4)),
+                    'reason': 'generated',
+                  };
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      final loader = ImageThumbnailCache();
+      expect(
+        await loader.resize(cache, original, key: 'retry', width: 4),
+        same(original),
+      );
+      final recovered = await loader.resize(
+        cache,
+        original,
+        key: 'retry',
+        width: 4,
+      );
+      expect(calls, 2);
+      expect(img.decodeImage(await recovered.file.readAsBytes())!.width, 4);
+    },
+  );
+
   test('transparent pixels survive local thumbnail generation', () async {
     final pixels = img.Image(width: 200, height: 100, numChannels: 4);
     img.fillRect(

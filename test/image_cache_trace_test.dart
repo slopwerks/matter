@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:matter/features/storage/storage_image_cache.dart';
 import 'package:matter/features/cache/media_decode_recovery.dart';
+import 'package:matter/features/storage/storage_registry.dart';
 import 'package:matter/features/diagnostics/media_diagnostics.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -29,6 +30,7 @@ class _CountingCache extends StorageImageCacheManager {
 class _Service extends FileService {
   int requests = 0;
   bool fail = false;
+  int statusCode = 200;
   @override
   Future<FileServiceResponse> get(
     String url, {
@@ -36,11 +38,12 @@ class _Service extends FileService {
   }) async {
     requests++;
     if (fail) throw const HttpException('offline');
-    return _Response();
+    return _Response(statusCode);
   }
 }
 
 class _Response implements FileServiceResponse {
+  _Response(this.statusCode);
   final bytes = img.encodePng(img.Image(width: 8, height: 8));
   @override
   Stream<List<int>> get content => Stream.value(bytes);
@@ -51,7 +54,7 @@ class _Response implements FileServiceResponse {
   @override
   String get fileExtension => 'png';
   @override
-  int get statusCode => 200;
+  final int statusCode;
   @override
   DateTime get validTill => DateTime.now().add(const Duration(days: 1));
 }
@@ -108,6 +111,41 @@ void main() {
         .single;
     expect(img.decodeImage(await recovered.file.readAsBytes())?.width, 4);
   });
+
+  test(
+    'storage accounting records both the original and generated preview',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final preview = (await cache.getImageFile(url, maxWidth: 4).toList())
+          .whereType<FileInfo>()
+          .single;
+      final original = (await cache.getFileFromCache(url))!;
+      expect(preview.file.path, isNot(original.file.path));
+      expect(storageRegistry.files.containsKey(preview.file.path), isTrue);
+      expect(storageRegistry.files.containsKey(original.file.path), isTrue);
+    },
+  );
+
+  test(
+    'a 404 refresh never yields the old file scheduled for deletion',
+    () async {
+      await cache.putFile(
+        url,
+        img.encodePng(img.Image(width: 8, height: 8)),
+        maxAge: const Duration(minutes: -1),
+        fileExtension: 'png',
+      );
+      service.statusCode = 404;
+      final files = <FileInfo>[];
+      await expectLater(() async {
+        await for (final response in cache.getImageFile(url, maxWidth: 4)) {
+          if (response is FileInfo) files.add(response);
+        }
+      }, throwsA(isA<HttpExceptionWithStatus>()));
+      expect(files, isEmpty);
+    },
+  );
 
   for (final offline in [false, true]) {
     test(

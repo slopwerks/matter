@@ -4,7 +4,7 @@ import XCTest
 @testable import Runner
 
 private final class KeyboardTestMessenger: NSObject, FlutterBinaryMessenger {
-  private(set) var handler: FlutterBinaryMessageHandler?
+  private(set) var handlers: [String: FlutterBinaryMessageHandler] = [:]
 
   func send(onChannel channel: String, message: Data?) {}
   func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
@@ -13,13 +13,37 @@ private final class KeyboardTestMessenger: NSObject, FlutterBinaryMessenger {
   func setMessageHandlerOnChannel(
     _ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler?
   ) -> FlutterBinaryMessengerConnection {
-    self.handler = handler
+    handlers[channel] = handler
     return 1
   }
-  func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) { handler = nil }
+  func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) { handlers.removeAll() }
 }
 
 class RunnerTests: XCTestCase {
+
+  func testKeyboardBridgeReleasesChannelsAndDoesNotRetainItself() {
+    let messenger = KeyboardTestMessenger()
+    let center = NotificationCenter()
+    var bridge: KeyboardInsetsBridge? = KeyboardInsetsBridge(messenger: messenger, notifications: center) { nil }
+    weak var retained = bridge
+    XCTAssertNotNil(messenger.handlers["moe.aks.matter/keyboard_insets"])
+    XCTAssertNotNil(messenger.handlers["moe.aks.matter/keyboard_state"])
+    var events = 0
+    _ = bridge?.onListen(withArguments: nil) { _ in events += 1 }
+    bridge?.dispose()
+    bridge?.dispose()
+    XCTAssertTrue(messenger.handlers.isEmpty)
+    center.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+    XCTAssertEqual(events, 0)
+    bridge = nil
+    XCTAssertNil(retained)
+
+    bridge = KeyboardInsetsBridge(messenger: messenger, notifications: center) { nil }
+    weak var withoutDispose = bridge
+    bridge = nil
+    XCTAssertNil(withoutDispose, "Stream handler must not keep the bridge alive")
+    XCTAssertTrue(messenger.handlers.isEmpty)
+  }
 
   func testKeyboardInsetMatchesDockedFloatingAndSlideOverGeometry() {
     let screen = CGRect(x: 0, y: 0, width: 400, height: 800)
@@ -76,6 +100,7 @@ class RunnerTests: XCTestCase {
     center.post(name: UIResponder.keyboardDidHideNotification, object: nil)
     XCTAssertEqual(events.last?["height"] as? CGFloat, 0)
     _ = bridge.onCancel(withArguments: nil)
+    bridge.dispose()
     window.isHidden = true
   }
 

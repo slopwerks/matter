@@ -11,7 +11,7 @@ class StickerRowList extends SliverVariedExtentList {
     required super.delegate,
     required super.itemExtentBuilder,
     required this.offsets,
-  });
+  }) : assert(offsets.length >= 2);
 
   /// Row starts followed by the total extent. Immutable for a measured layout.
   final List<double> offsets;

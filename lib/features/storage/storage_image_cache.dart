@@ -139,6 +139,17 @@ class StorageImageCacheManager extends CacheManager with ImageCacheManager {
           continue;
         }
         expiredOriginal = null;
+        if (!kIsWeb) {
+          try {
+            await storageRegistry.recordSource(
+              url,
+              response.file.path,
+              StorageKind.image,
+            );
+          } catch (error) {
+            debugPrint('Image storage index update failed: $error');
+          }
+        }
         final resizeClock = mediaTraceEnabled ? (Stopwatch()..start()) : null;
         final resized = await _thumbnails.resize(
           this,
@@ -161,7 +172,9 @@ class StorageImageCacheManager extends CacheManager with ImageCacheManager {
         yield response;
       }
     }
-    if (expiredOriginal != null) yield expiredOriginal;
+    if (expiredOriginal != null && await expiredOriginal.file.exists()) {
+      yield expiredOriginal;
+    }
   });
 }
 
