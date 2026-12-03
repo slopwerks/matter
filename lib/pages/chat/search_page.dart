@@ -6,25 +6,32 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/auth_provider.dart';
-import '../../providers/navigation_provider.dart';
+import '../../providers/search_navigation_provider.dart';
 import '../../providers/chat_provider.dart';
 import '../../src/rust/api/matrix.dart' as rust;
 import '../../theme/neu_colors.dart';
 import '../../theme/material_theme.dart';
+import '../../theme/tokens.dart';
 import '../../widgets/app_avatar.dart';
 import '../../widgets/floating_app_bar.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/max_content_width.dart';
 import '../../widgets/material_root_header.dart';
+import '../../widgets/material_list_detail.dart';
 import '../../widgets/neu_action.dart';
 import '../../widgets/app_search_field.dart';
 import '../../widgets/neu_surface.dart';
-import 'chat_detail_page.dart';
 import 'chat_list_item.dart';
 import 'chat_timestamp.dart';
 import 'material_message_preview.dart';
 
 import 'search_results_refresh.dart';
+import 'search_filters_dialog.dart';
+import 'search_media_preview.dart';
+import 'shared_media_grid.dart';
+import 'open_search_result.dart';
+
+part 'room_shared_media_page.dart';
 
 const _searchInitialPageSize = 60;
 const _searchPageSize = 30;
@@ -48,15 +55,42 @@ List<rust.ChatRoom> filterRoomsForSearch(
 
 class ChatSearchPage extends ConsumerStatefulWidget {
   final String? roomId;
+  final bool sharedMedia;
+  final bool returnSelection;
+  final SearchNavigationSession? initialSearch;
+  final ValueChanged<rust.MessageSearchResult>? onResultSelected;
 
-  const ChatSearchPage({super.key, this.roomId});
+  const ChatSearchPage({
+    super.key,
+    this.roomId,
+    this.sharedMedia = false,
+    this.returnSelection = true,
+    this.initialSearch,
+    this.onResultSelected,
+  });
 
   static Future<String?> open(
     BuildContext anchor, {
     String? roomId,
     BuildContext? entry,
+    bool sharedMedia = false,
+    bool returnSelection = true,
+    SearchNavigationSession? initialSearch,
+    ValueChanged<rust.MessageSearchResult>? onResultSelected,
   }) {
-    final page = ChatSearchPage(roomId: roomId);
+    final page = ChatSearchPage(
+      roomId: roomId,
+      sharedMedia: sharedMedia,
+      returnSelection: returnSelection,
+      initialSearch: initialSearch,
+      onResultSelected: onResultSelected,
+    );
+    if (sharedMedia) {
+      return MaterialListDetail.push<String>(
+        anchor,
+        MaterialPageRoute(builder: (_) => page),
+      );
+    }
     final navigator = Navigator.of(anchor);
     if (!anchor.isMaterial || MaterialRootHeader.isCompact(anchor)) {
       return navigator.push(MaterialPageRoute<String>(builder: (_) => page));
@@ -126,18 +160,27 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
   String _activeQuery = '';
   TabController? _tabController;
   int _selectedTab = 0;
+  rust.MessageSearchFilters _filters = const rust.MessageSearchFilters();
+  late final String? _entryAccount;
 
   bool get _isRoomSearch => widget.roomId != null;
 
   @override
   void initState() {
     super.initState();
+    _entryAccount = ref.read(activeUserIdProvider);
+    if (widget.initialSearch case final initial?) {
+      _controller.text = initial.query;
+      _query = initial.query;
+      _activeQuery = initial.query;
+      _filters = initial.filters;
+    }
     if (!_isRoomSearch) {
       _tabController = TabController(length: 2, vsync: this)
         ..addListener(_handleTabChanged);
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNode.requestFocus();
+      if (mounted && !widget.sharedMedia) _focusNode.requestFocus();
     });
   }
 
@@ -196,7 +239,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
   }
 
   void _cancelPendingMessageSearch() {
-    if (_activeQuery.isEmpty) return;
+    if (_activeQuery.isEmpty && !hasMessageSearchFilters(_filters)) return;
     try {
       unawaited(
         rust.cancelMessageSearch(roomId: widget.roomId).catchError((_) {}),
@@ -206,8 +249,78 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
     }
   }
 
+  Future<void> _editFilters() async {
+    final account = ref.read(activeUserIdProvider);
+    final filters = await showDialog<rust.MessageSearchFilters>(
+      context: context,
+      builder: (_) => SearchFiltersDialog(
+        filters: _filters,
+        roomId: widget.roomId,
+        requireKind: widget.sharedMedia,
+      ),
+    );
+    if (!mounted ||
+        account != ref.read(activeUserIdProvider) ||
+        filters == null ||
+        filters == _filters) {
+      return;
+    }
+    _cancelPendingMessageSearch();
+    setState(() => _filters = filters);
+  }
+
+  Widget _filterButton() => IconButton(
+    tooltip: hasMessageSearchFilters(_filters)
+        ? '修改搜索筛选：${messageSearchFiltersLabel(_filters)}'
+        : '筛选发送者、日期和类型',
+    onPressed: _editFilters,
+    icon: Icon(
+      hasMessageSearchFilters(_filters)
+          ? Icons.filter_alt
+          : Icons.filter_alt_outlined,
+    ),
+  );
+
+  Widget? _filterRow() {
+    if (!_isRoomSearch && _selectedTab != 0) return null;
+    if (!hasMessageSearchFilters(_filters)) return null;
+    return SizedBox(
+      height: 48,
+      child: Row(
+        children: [
+          Expanded(
+            child: TextButton(
+              onPressed: _editFilters,
+              child: Text(
+                messageSearchFiltersLabel(_filters),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: '清除筛选',
+            icon: const Icon(Icons.filter_alt_off_outlined),
+            onPressed: () {
+              _cancelPendingMessageSearch();
+              setState(() => _filters = const rust.MessageSearchFilters());
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.sharedMedia) {
+      return RoomSharedMediaPage(
+        roomId: widget.roomId,
+        returnSelection: widget.returnSelection,
+        initialSearch: widget.initialSearch,
+        onResultSelected: widget.onResultSelected,
+      );
+    }
     final colors = context.neu;
     final searchFieldRowHeight = context.isMaterial
         ? 68.0
@@ -216,7 +329,11 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
       key: const ValueKey('chat-search-field'),
       controller: _controller,
       focusNode: _focusNode,
-      hint: _isRoomSearch ? '搜索此聊天的消息' : '搜索消息或聊天',
+      hint: widget.sharedMedia
+          ? '聊天资料 · 可输入关键词筛选'
+          : _isRoomSearch
+          ? '搜索此聊天的消息'
+          : '搜索消息或聊天',
       textInputAction: TextInputAction.search,
       trailing: _query.isEmpty
           ? null
@@ -253,6 +370,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
           ),
           const SizedBox(width: NeuSpacing.sm),
           Expanded(child: searchField),
+          if (_isRoomSearch || _selectedTab == 0) _filterButton(),
         ],
       ),
     );
@@ -275,8 +393,43 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
     // 浮动标题栏的高度(搜索框行 + 标签栏),同时用作结果列表的顶部内边距
     // 和渐变模糊层的高度,结果滚动时从标题栏下方穿过。
     final viewPaddingTop = MediaQuery.viewPaddingOf(context).top;
+    final filterContent = _filterRow();
+    final filterRow = filterContent == null
+        ? null
+        : SizedBox(
+            height: 48,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: context.tokens.spacing.sm,
+              ),
+              child: context.isMaterial
+                  ? Material(
+                      color: context.tokens.surfaces.overlay,
+                      borderRadius: BorderRadius.circular(
+                        context.tokens.radii.surface,
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: filterContent,
+                    )
+                  : GlassPanel(
+                      radius: context.tokens.radii.surface,
+                      child: filterContent,
+                    ),
+            ),
+          );
     final headerHeight =
-        searchFieldRowHeight + (tabBar?.preferredSize.height ?? 0);
+        searchFieldRowHeight +
+        (tabBar?.preferredSize.height ?? 0) +
+        (filterRow == null ? 0 : 48);
+    final bottom = tabBar == null && filterRow == null
+        ? null
+        : PreferredSize(
+            preferredSize: Size.fromHeight(
+              (tabBar?.preferredSize.height ?? 0) +
+                  (filterRow == null ? 0 : 48),
+            ),
+            child: Column(children: [?tabBar, ?filterRow]),
+          );
     final topInset = viewPaddingTop + headerHeight;
 
     final messageSearchKey = ValueKey(
@@ -289,7 +442,15 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
     final body = _isRoomSearch
         ? _MessageSearchResults(
             key: messageSearchKey,
+            active: _query.trim() == _activeQuery,
             query: _activeQuery,
+            filters: _filters,
+            returnSelection: widget.returnSelection,
+            sharedMedia: widget.sharedMedia,
+            initialSearch: ref.watch(activeUserIdProvider) == _entryAccount
+                ? widget.initialSearch
+                : null,
+            onResultSelected: widget.onResultSelected,
             roomId: widget.roomId,
             topInset: topInset,
           )
@@ -298,8 +459,13 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
             children: [
               _MessageSearchResults(
                 key: messageSearchKey,
-                active: _selectedTab == 0,
+                active: _selectedTab == 0 && _query.trim() == _activeQuery,
                 query: _activeQuery,
+                filters: _filters,
+                initialSearch: ref.watch(activeUserIdProvider) == _entryAccount
+                    ? widget.initialSearch
+                    : null,
+                onResultSelected: widget.onResultSelected,
                 topInset: topInset,
               ),
               _RoomSearchResults(
@@ -323,7 +489,10 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
               ),
               toolbarHeight: searchFieldRowHeight,
               title: MaxContentWidth(child: searchField),
-              bottom: tabBar,
+              actions: [
+                if (_isRoomSearch || _selectedTab == 0) _filterButton(),
+              ],
+              bottom: bottom,
             )
           : null,
       body: Stack(
@@ -352,7 +521,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
                   height: headerHeight,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [header, ?tabBar],
+                    children: [header, ?tabBar, ?filterRow],
                   ),
                 ),
               ),
@@ -376,6 +545,8 @@ class _MessageSearchResults extends ConsumerStatefulWidget {
   final bool active;
   final String query;
   final String? roomId;
+  final rust.MessageSearchFilters filters;
+  final bool returnSelection;
 
   /// 浮动标题栏占用的顶部内边距(设备顶部安全区 + 标题栏高度)。
   final double topInset;
@@ -385,8 +556,17 @@ class _MessageSearchResults extends ConsumerStatefulWidget {
     this.active = true,
     required this.query,
     this.roomId,
+    required this.filters,
+    this.returnSelection = true,
+    this.sharedMedia = false,
+    this.initialSearch,
+    this.onResultSelected,
     required this.topInset,
   });
+
+  final bool sharedMedia;
+  final SearchNavigationSession? initialSearch;
+  final ValueChanged<rust.MessageSearchResult>? onResultSelected;
 
   @override
   ConsumerState<_MessageSearchResults> createState() =>
@@ -395,6 +575,32 @@ class _MessageSearchResults extends ConsumerStatefulWidget {
 
 class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
   final Map<String, rust.MessageSearchResult> _completedResults = {};
+  late final ScrollController _resultsScroll;
+  bool _navigationAway = false;
+  bool _hasSearched = false;
+  bool _restoringResults = false;
+  @override
+  void initState() {
+    super.initState();
+    _searchAccount = ref.read(activeUserIdProvider);
+    final initial = widget.initialSearch;
+    _resultsScroll = ScrollController(
+      initialScrollOffset: initial?.scrollOffset ?? 0,
+    );
+    if (initial != null) {
+      _restoringResults = true;
+      for (final result in initial.results) {
+        _completedResults['${result.roomId}\n${result.eventId}'] = result;
+      }
+      _progressivePage = rust.MessageSearchPage(
+        results: initial.results,
+        hasMore: initial.hasMore,
+        terms: initial.terms,
+        historyComplete: initial.historyComplete,
+      );
+    }
+  }
+
   List<String> _terms = const [];
   int _offset = 0;
   int _backfillGeneration = 0;
@@ -404,14 +610,22 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
   rust.MessageSearchPage? _progressivePage;
   SearchResultsRefresh? _resultRefresh;
   bool _historyExhausted = false;
+  bool _historyPaused = false;
   bool _autoLoadScheduled = false;
   bool _userScrolling = false;
   String? _searchAccount;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) == true) _navigationAway = false;
+  }
 
   void _resetSearch() {
     _resultRefresh?.dispose();
     _resultRefresh = null;
     _historyExhausted = false;
+    _historyPaused = false;
     _autoLoadScheduled = false;
     _userScrolling = false;
     _backfillGeneration++;
@@ -419,23 +633,51 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
     _backfillError = null;
     _refreshError = null;
     _progressivePage = null;
+    _restoringResults = false;
+    _hasSearched = false;
     _completedResults.clear();
     _terms = const [];
     _offset = 0;
+    final generation = _backfillGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          generation == _backfillGeneration &&
+          _resultsScroll.hasClients) {
+        _resultsScroll.jumpTo(0);
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant _MessageSearchResults oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.query != widget.query ||
-        oldWidget.roomId != widget.roomId ||
-        oldWidget.active != widget.active) {
+        oldWidget.filters != widget.filters ||
+        oldWidget.roomId != widget.roomId) {
       _resetSearch();
+    } else if (oldWidget.active != widget.active) {
+      _backfillGeneration++;
+      _backfillRunning = false;
+      _autoLoadScheduled = false;
+      _userScrolling = false;
+      _resultRefresh?.dispose();
+      _resultRefresh = null;
+      if (widget.active &&
+          _hasSearched &&
+          (_historyPaused || _historyExhausted)) {
+        final generation = _backfillGeneration;
+        final account = ref.read(activeUserIdProvider);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!_searchStillCurrent(generation, account)) return;
+          _ensureResultRefresh(generation, account).request(immediate: true);
+        });
+      }
     }
   }
 
   @override
   void dispose() {
+    _resultsScroll.dispose();
     _resultRefresh?.dispose();
     _backfillGeneration++;
     super.dispose();
@@ -445,8 +687,14 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
     return MessageSearchRequest(
       query: widget.query,
       roomId: widget.roomId,
+      filters: widget.filters,
       offset: _offset,
-      limit: _offset == 0 ? _searchInitialPageSize : _searchPageSize,
+      limit: _offset == 0
+          ? math.max(
+              _searchInitialPageSize,
+              widget.initialSearch?.results.length ?? 0,
+            )
+          : _searchPageSize,
     );
   }
 
@@ -491,7 +739,9 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
 
   void _startHistoryBackfill(rust.MessageSearchPage page) {
     if (page.historyComplete ||
+        (widget.sharedMedia && page.hasMore) ||
         _historyExhausted ||
+        _historyPaused ||
         _backfillRunning ||
         _backfillError != null) {
       return;
@@ -502,22 +752,28 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
     final generation = ++_backfillGeneration;
     final account = ref.read(activeUserIdProvider);
     _resultRefresh?.dispose();
-    _resultRefresh = SearchResultsRefresh(
-      refresh: () => _refreshHistoryResults(widget.roomId, generation, account),
-      onError: (error) {
-        if (_searchStillCurrent(generation, account)) {
-          setState(() => _refreshError = error);
-        }
-      },
-    );
+    _resultRefresh = null;
+    _ensureResultRefresh(generation, account);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || generation != _backfillGeneration) return;
       unawaited(_runHistoryBackfill(widget.roomId, generation));
     });
   }
 
+  SearchResultsRefresh _ensureResultRefresh(int generation, String? account) =>
+      _resultRefresh ??= SearchResultsRefresh(
+        refresh: () =>
+            _refreshHistoryResults(widget.roomId, generation, account),
+        onError: (error) {
+          if (_searchStillCurrent(generation, account)) {
+            setState(() => _refreshError = error);
+          }
+        },
+      );
+
   bool _searchStillCurrent(int generation, String? account) =>
       mounted &&
+      !_navigationAway &&
       widget.active &&
       generation == _backfillGeneration &&
       ref.read(activeUserIdProvider) == account;
@@ -575,6 +831,7 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
     final window = MessageSearchRequest(
       query: request.query,
       roomId: request.roomId,
+      filters: request.filters,
       limit: end,
     );
     ProviderSubscription<AsyncValue<rust.MessageSearchPage>>? subscription;
@@ -633,15 +890,23 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
     var emptyPages = 0;
     try {
       while (_searchStillCurrent(generation, account)) {
-        final progress = await ref.read(messageSearchHistoryBackfillProvider)(
-          roomId,
-        );
+        final progress = await ref.read(
+          widget.filters.kind == null
+              ? messageSearchHistoryBackfillProvider
+              : mediaSearchHistoryBackfillProvider,
+        )(roomId);
         if (!_searchStillCurrent(generation, account)) return;
         if (progress.reachedStart) {
           setState(() => _historyExhausted = true);
         }
-        _resultRefresh?.request(immediate: progress.reachedStart);
+        _resultRefresh?.request(
+          immediate: progress.reachedStart || widget.sharedMedia,
+        );
         if (progress.reachedStart) break;
+        if (widget.sharedMedia) {
+          setState(() => _historyPaused = true);
+          break;
+        }
         emptyPages = progress.loadedEvents == 0 ? emptyPages + 1 : 0;
         if (emptyPages >= _searchHistoryEmptyPageLimit) {
           throw StateError('搜索较早消息暂未取得进展，请重试继续');
@@ -666,9 +931,13 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
     setState(() {
       _backfillError = null;
       _refreshError = null;
+      _historyPaused = false;
     });
     if (_historyExhausted || _backfillRunning) {
-      _resultRefresh?.request(immediate: true);
+      _ensureResultRefresh(
+        _backfillGeneration,
+        ref.read(activeUserIdProvider),
+      ).request(immediate: true);
     } else {
       _startHistoryBackfill(page);
     }
@@ -728,9 +997,12 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
       _resetSearch();
     }
     if (!widget.active) {
+      if (_hasSearched) {
+        ref.watch(messageSearchProvider(_request));
+      }
       return const SizedBox.shrink();
     }
-    if (widget.query.isEmpty) {
+    if (widget.query.isEmpty && !hasMessageSearchFilters(widget.filters)) {
       return context.isMaterial
           ? _SearchStatus(
               icon: Icons.search_rounded,
@@ -742,9 +1014,15 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
           : const SizedBox.shrink();
     }
     final request = _request;
+    _hasSearched = true;
     final search = ref.watch(messageSearchProvider(request));
+    if (_restoringResults && search.asData?.value != null) {
+      _restoringResults = false;
+      _progressivePage = null;
+      _completedResults.clear();
+    }
     final page = _progressivePage ?? search.asData?.value;
-    if (page != null) {
+    if (page != null && !_navigationAway) {
       _startHistoryBackfill(page);
     }
     if (_completedResults.isEmpty && page == null) {
@@ -773,6 +1051,14 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
       }
     }
     final results = resultsById.values.toList(growable: false);
+    if (widget.sharedMedia) {
+      results.sort((left, right) {
+        final byTime = (int.tryParse(right.timestamp) ?? 0).compareTo(
+          int.tryParse(left.timestamp) ?? 0,
+        );
+        return byTime != 0 ? byTime : right.eventId.compareTo(left.eventId);
+      });
+    }
     if (results.isEmpty && page != null && !page.historyComplete) {
       if (_backfillError != null || _refreshError != null) {
         return _SearchStatus(
@@ -785,15 +1071,28 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
           ),
         );
       }
+      if (widget.sharedMedia && _historyPaused) {
+        return _SearchStatus(
+          icon: Icons.history_rounded,
+          text: '已查找的历史中没有匹配的资料',
+          description: '可以继续查找较早资料，或调整关键词和筛选条件。',
+          action: TextButton(
+            onPressed: _retryHistoryBackfill,
+            child: const Text('查找较早资料'),
+          ),
+        );
+      }
       return Center(
         child: CircularProgressIndicator(color: colors.accent, strokeWidth: 2),
       );
     }
     if (results.isEmpty && page != null) {
-      return const _SearchStatus(
+      return _SearchStatus(
         icon: Icons.search_off_rounded,
-        text: '没有找到匹配的消息',
-        description: '试试其他关键词。',
+        text: widget.sharedMedia ? '没有找到匹配的资料' : '没有找到匹配的消息',
+        description: widget.sharedMedia
+            ? '已查找到历史起点，试试其他关键词或筛选条件。'
+            : '试试其他关键词或筛选条件。',
       );
     }
 
@@ -802,6 +1101,18 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
     final canLoadMore = page?.hasMore == true;
     final historyIncomplete = page != null && !page.historyComplete;
     final showPageAction = loadingMore || loadMoreError != null || canLoadMore;
+    final navigationSession = SearchNavigationSession(
+      query: widget.query,
+      roomId: widget.roomId,
+      filters: widget.filters,
+      sharedMedia: widget.sharedMedia,
+      results: results,
+      selectedRoomId: results.first.roomId,
+      selectedEventId: results.first.eventId,
+      hasMore: page?.hasMore ?? false,
+      historyComplete: page?.historyComplete ?? false,
+      terms: page?.terms ?? _terms,
+    );
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification.depth != 0) return false;
@@ -820,12 +1131,36 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
                 notification.metrics.viewportDimension) {
           _scheduleLoadMore(request);
         }
+        if (_userScrolling &&
+            widget.sharedMedia &&
+            !canLoadMore &&
+            _historyPaused &&
+            _backfillError == null &&
+            _refreshError == null &&
+            notification is ScrollUpdateNotification &&
+            (notification.scrollDelta ?? 0) > 0 &&
+            notification.metrics.extentAfter <=
+                notification.metrics.viewportDimension) {
+          _retryHistoryBackfill();
+        }
         if (notification is ScrollEndNotification) _userScrolling = false;
         return false;
       },
-      child: ListView.builder(
+      child: SharedMediaResultsView(
+        controller: _resultsScroll,
+        grid:
+            widget.sharedMedia &&
+            (widget.filters.kind == rust.MessageSearchKind.image ||
+                widget.filters.kind == rust.MessageSearchKind.video),
+        results: results,
         key: PageStorageKey(
-          Object.hash('message-search-results', widget.roomId, widget.query),
+          Object.hash(
+            'message-search-results',
+            account,
+            widget.roomId,
+            widget.query,
+            widget.filters,
+          ),
         ),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: EdgeInsets.fromLTRB(
@@ -836,69 +1171,93 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
               MediaQuery.paddingOf(context).bottom +
               MediaQuery.viewInsetsOf(context).bottom,
         ),
-        itemCount:
-            results.length +
-            (context.isMaterial ? 1 : 0) +
-            (showPageAction || historyIncomplete ? 1 : 0),
-        itemBuilder: (context, index) {
-          if (context.isMaterial) {
-            if (index == 0) {
-              final roomCount = results
-                  .map((result) => result.roomId)
-                  .toSet()
-                  .length;
-              return Padding(
+        header: context.isMaterial || widget.sharedMedia
+            ? Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                 child: Text(
-                  '已找到 ${results.length} 个结果${widget.roomId == null ? ' · $roomCount 个会话' : ''}',
+                  '${historyIncomplete || canLoadMore ? '已加载' : '已找到'} ${results.length} 个结果${widget.roomId == null ? ' · ${results.map((result) => result.roomId).toSet().length} 个会话' : ''}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-              );
-            }
-            index--;
-          }
-          if (index == results.length) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (historyIncomplete)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: _backfillError != null || _refreshError != null
-                        ? NeuButton(
-                            icon: const Icon(Icons.refresh_rounded),
-                            onPressed: _retryHistoryBackfill,
-                            child: const Text('搜索较早消息失败，点击重试'),
-                          )
-                        : const Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox.square(
-                                dimension: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+              )
+            : const SizedBox.shrink(),
+        footer: showPageAction || historyIncomplete
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (historyIncomplete &&
+                      (!widget.sharedMedia || !canLoadMore))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: _backfillError != null || _refreshError != null
+                          ? NeuButton(
+                              icon: const Icon(Icons.refresh_rounded),
+                              onPressed: _retryHistoryBackfill,
+                              child: const Text('搜索较早消息失败，点击重试'),
+                            )
+                          : widget.sharedMedia && _historyPaused
+                          ? TextButton.icon(
+                              onPressed: _retryHistoryBackfill,
+                              icon: const Icon(Icons.history_rounded),
+                              label: const Text('查找较早资料'),
+                            )
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
                                 ),
-                              ),
-                              SizedBox(height: 8),
-                              Text('正在搜索较早消息…'),
-                            ],
-                          ),
-                  ),
-                if (showPageAction)
-                  _pageAction(
-                    loading: loadingMore,
-                    error: loadMoreError,
-                    canLoadMore: canLoadMore,
-                    request: request,
-                    page: page,
-                  ),
-              ],
-            );
-          }
+                                const SizedBox(height: 8),
+                                Text(
+                                  widget.sharedMedia
+                                      ? '正在查找较早资料…'
+                                      : '正在搜索较早消息…',
+                                ),
+                              ],
+                            ),
+                    ),
+                  if (showPageAction)
+                    _pageAction(
+                      loading: loadingMore,
+                      error: loadMoreError,
+                      canLoadMore: canLoadMore,
+                      request: request,
+                      page: page,
+                    ),
+                ],
+              )
+            : widget.sharedMedia
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Center(child: Text('已到最早的资料')),
+              )
+            : const SizedBox.shrink(),
+        itemBuilder: (context, index, grid) {
           return _MessageSearchTile(
+            key: ValueKey(
+              '${results[index].roomId}\n${results[index].eventId}',
+            ),
             result: results[index],
+            gallery: results,
+            searchSession: navigationSession,
+            onResultSelected: widget.onResultSelected,
+            onNavigationAway: (away) {
+              if (!mounted) return;
+              if (!away && ModalRoute.isCurrentOf(context) != true) return;
+              _backfillGeneration++;
+              _backfillRunning = false;
+              _resultRefresh?.dispose();
+              _resultRefresh = null;
+              setState(() => _navigationAway = away);
+            },
+            scrollOffset: () =>
+                _resultsScroll.hasClients ? _resultsScroll.offset : 0,
+            grid: grid,
             terms: page?.terms ?? _terms,
             roomScoped: widget.roomId != null,
+            returnSelection: widget.returnSelection,
             showRoomHeader:
                 index == 0 ||
                 results[index - 1].roomId != results[index].roomId,
@@ -914,17 +1273,79 @@ class _MessageSearchTile extends ConsumerWidget {
   final List<String> terms;
   final bool roomScoped;
   final bool showRoomHeader;
+  final bool returnSelection;
+  final bool grid;
+  final List<rust.MessageSearchResult> gallery;
+  final SearchNavigationSession searchSession;
+  final ValueChanged<bool> onNavigationAway;
+  final double Function() scrollOffset;
+  final ValueChanged<rust.MessageSearchResult>? onResultSelected;
 
   const _MessageSearchTile({
+    super.key,
     required this.result,
     required this.terms,
     required this.roomScoped,
     required this.showRoomHeader,
+    this.returnSelection = true,
+    this.grid = false,
+    required this.gallery,
+    required this.searchSession,
+    required this.onNavigationAway,
+    required this.scrollOffset,
+    this.onResultSelected,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.neu;
+    final hasPreview = result.media != null || result.links.isNotEmpty;
+    final preview = SearchMediaPreview(
+      result: result,
+      gallery: gallery,
+      grid: grid,
+      linksOnly: searchSession.filters.kind == rust.MessageSearchKind.link,
+      onMessageJump: (entry) => _openResult(context, ref, entry),
+    );
+    final jump = IconButton(
+      tooltip: '在聊天中查看',
+      icon: const Icon(Icons.chat_bubble_outline_rounded),
+      onPressed: () => _openResult(context, ref),
+    );
+    if (grid) {
+      return Semantics(
+        label:
+            '${result.senderName} · ${formatChatListTime(result.timestamp)} · ${result.body}',
+        child: Stack(
+          key: ValueKey('message-search-result-${result.eventId}'),
+          fit: StackFit.expand,
+          children: [
+            preview,
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Material(
+                color: context.tokens.surfaces.card,
+                borderRadius: BorderRadius.circular(
+                  context.tokens.radii.thumbnail,
+                ),
+                child: jump,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (hasPreview) ...[preview, const SizedBox(height: 8)],
+        if (!searchSession.sharedMedia ||
+            result.media == null ||
+            searchSession.filters.kind == rust.MessageSearchKind.link)
+          _HighlightedMessageText(text: result.body, terms: terms),
+      ],
+    );
     if (context.isMaterial) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -955,7 +1376,8 @@ class _MessageSearchTile extends ConsumerWidget {
             senderName: result.senderName,
             timestamp: result.timestamp,
             edited: result.isEdited,
-            body: _HighlightedMessageText(text: result.body, terms: terms),
+            body: body,
+            trailing: jump,
             onTap: () => _openResult(context, ref),
           ),
           const Divider(height: 1, indent: 16, endIndent: 16),
@@ -1001,6 +1423,7 @@ class _MessageSearchTile extends ConsumerWidget {
                           formatChatListTime(result.timestamp),
                           style: Theme.of(context).textTheme.labelSmall,
                         ),
+                        jump,
                       ],
                     ),
                     if (!roomScoped) ...[
@@ -1015,7 +1438,7 @@ class _MessageSearchTile extends ConsumerWidget {
                       ),
                     ],
                     const SizedBox(height: 5),
-                    _HighlightedMessageText(text: result.body, terms: terms),
+                    body,
                   ],
                 ),
               ),
@@ -1026,62 +1449,40 @@ class _MessageSearchTile extends ConsumerWidget {
     );
   }
 
-  Future<void> _openResult(BuildContext context, WidgetRef ref) async {
-    if (roomScoped) {
+  Future<void> _openResult(
+    BuildContext context,
+    WidgetRef ref, [
+    rust.MessageSearchResult? selected,
+  ]) async {
+    final result = selected ?? this.result;
+    final navigation = ref.read(searchNavigationProvider.notifier);
+    navigation.start(
+      searchSession.select(result, scrollOffset: scrollOffset()),
+    );
+    if (onResultSelected case final selected?) {
+      selected(result);
+      Navigator.of(context).pop(result.eventId);
+      return;
+    }
+    if (roomScoped && returnSelection) {
       Navigator.of(context).pop(result.eventId);
       return;
     }
 
-    rust.ChatRoom? room;
+    onNavigationAway(true);
     try {
-      final rooms = await ref.read(chatRoomsProvider.future);
-      for (final candidate in rooms) {
-        if (candidate.id == result.roomId) {
-          room = candidate;
-          break;
-        }
+      final opened = await openSearchResult(
+        context,
+        ref,
+        result,
+        waitForReturn: true,
+      );
+      if (!opened && context.mounted) {
+        navigation.reportLocation(result.roomId, result.eventId, false);
       }
-    } catch (_) {
-      // The indexed snapshot remains enough to open the result when the room
-      // list is temporarily unavailable.
+    } finally {
+      if (context.mounted) onNavigationAway(false);
     }
-    if (!context.mounted) return;
-    final destination =
-        room ??
-        rust.ChatRoom(
-          id: result.roomId,
-          name: result.roomName,
-          avatarUrl: result.roomAvatarUrl,
-          lastMessage: '',
-          lastMessageTime: '',
-          lastEventId: '',
-          unreadCount: 0,
-          isMarkedUnread: false,
-          roomType: result.isDm ? 'dm' : 'group',
-          isEncrypted: false,
-          isMuted: false,
-          roomState: 'joined',
-        );
-    if (ref
-            .read(desktopRoomNavigationProvider)
-            .open
-            ?.call(destination, messageId: result.eventId) ??
-        false) {
-      return;
-    }
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ChatDetailPage(
-          roomId: result.roomId,
-          roomName: room?.name ?? result.roomName,
-          avatarUrl: room?.avatarUrl ?? result.roomAvatarUrl,
-          nameEventId: room?.nameEventId,
-          avatarEventId: room?.avatarEventId,
-          isDm: room == null ? result.isDm : room.roomType == 'dm',
-          initialMessageId: result.eventId,
-        ),
-      ),
-    );
   }
 }
 

@@ -209,6 +209,55 @@ while browsing and returns at the top. Editable filters stay visible while
 focused or showing a query. Space details keep the space name, actions and
 room, member and about tabs pinned as the introduction scrolls away.
 
+Message search shares sender, inclusive local-calendar dates and Matrix message-type
+filters across both skins. Filters work without keywords and apply before paging.
+Room details expose the same history-backed search as “聊天资料”, grouped into
+images, videos, audio, files and links; this is not a browser of downloaded cache
+files. Images and videos use responsive, month-grouped thumbnail grids; files,
+audio and links remain compact streams. Search results show the same lightweight
+previews without creating video players while scrolling. Opening media reuses the
+account-scoped cache, decryption and viewers; “在聊天中查看” is a separate action.
+Image galleries are limited to the currently loaded, filtered results in that
+room. Link cards open only explicit HTTP(S) URLs and do not fetch third-party
+page metadata. Encrypted media without a thumbnail stays a clickable placeholder
+instead of downloading its full original for a preview. Older history is loaded
+progressively, retaining the existing progress and retry controls.
+Shared media has its own “聊天资料” page with a title, search field, fixed
+categories and a separate sender/date filter status. Keywords and sender/date
+filters apply across categories; clearing filters leaves the category selected.
+Categories are created on first visit and retain loaded pages and scroll position
+while inactive, but stop their history work and media previews. Changing the query
+or filters resets their result windows; changing accounts discards all retained
+categories and restoration data. Shared media consumes loaded search pages first,
+then backfills one history batch at a time, continuing near the list end or via
+an explicit action. Completion and recoverable failures are distinguished from
+an incomplete history with no matches.
+Category queries filter the SDK event cache in batches before building previews,
+rather than hydrating every full-text index hit. Their history backfill bypasses
+legacy text-index migration; keyword searches without a category retain the
+full-text index path. Both paths share the same event cache and history cursor.
+
+Opening a search hit in chat keeps its query, filters, scope and loaded results
+in an account-bound navigation session. A floating toolbar above the composer
+offers newer/older hits, the loaded position (with `+` while history is incomplete),
+return to results and close. Returning restores the result list's scroll offset.
+The toolbar uses the shared `GlassPanel` floating material. While search navigation
+is visible, the latest-message control uses an icon-only slot on the same row;
+the unread capsule, when present, stays above that row instead of squeezing it.
+The toolbar's main row and icon-only latest-message control share a 48 dp height.
+Loading progress overlays the toolbar's bottom edge without changing its layout.
+Up navigates to older hits; down navigates to newer hits. The history-browsing
+notice appears once per search entry, not on each result navigation.
+The floating date reads the first visible message below the header, independent
+of scroll direction and whether a day separator is currently built.
+Search filter status uses a solid overlay surface in Material and a floating
+glass panel in Neu.
+Navigation reuses timeline context loading and the existing message highlight;
+global searches may move between rooms without stacking chat routes. At the
+loaded boundary it refreshes a result prefix and backfills bounded history pages,
+never treating the loaded count as a final total. Failures stay actionable rather
+than skipping hits. Closing or changing accounts invalidates pending navigation.
+
 On mobile, new chat and add space are icon-only FABs owned by the app's outer
 Scaffold, so both clear the floating dock and snack bars. Standalone chat and
 space pages own their own FAB; embedded desktop lists keep the toolbar action.

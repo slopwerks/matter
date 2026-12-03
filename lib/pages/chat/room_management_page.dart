@@ -35,6 +35,8 @@ import 'room_moderation_helpers.dart';
 import 'room_permissions_page.dart';
 import 'room_state_edit_tracker.dart';
 import 'room_sticker_packs_page.dart';
+import 'room_shared_media_tile.dart';
+import 'material_room_details_panel.dart' show RoomPanelAction;
 
 class RoomManagementPage extends ConsumerStatefulWidget {
   final String roomId;
@@ -51,6 +53,7 @@ class RoomManagementPage extends ConsumerStatefulWidget {
   /// callback or push from a chat detail page — see `_closeCurrentRoom`.
   final VoidCallback? onRoomClosed;
   final ValueChanged<RoomMetadataPatch>? onRoomDetailsChanged;
+  final ValueChanged<RoomPanelAction>? onTimelineAction;
 
   const RoomManagementPage({
     super.key,
@@ -59,6 +62,7 @@ class RoomManagementPage extends ConsumerStatefulWidget {
     this.avatarUrl,
     this.onRoomClosed,
     this.onRoomDetailsChanged,
+    this.onTimelineAction,
   });
 
   @override
@@ -2403,6 +2407,19 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
                         const SliverToBoxAdapter(child: SizedBox(height: 16)),
                         SliverToBoxAdapter(
                           child: RoomStickerPacksTile(roomId: widget.roomId),
+                        ),
+                        SliverToBoxAdapter(
+                          child: RoomSharedMediaTile(
+                            roomId: widget.roomId,
+                            onTap: widget.onTimelineAction == null
+                                ? null
+                                : () {
+                                    Navigator.of(context).pop();
+                                    widget.onTimelineAction!(
+                                      RoomPanelAction.media,
+                                    );
+                                  },
+                          ),
                         ),
                         SliverToBoxAdapter(
                           child: _section(

@@ -308,11 +308,11 @@ mod room_moderation;
 use room_membership::ensure_account_matches;
 use room_membership::is_dm_by_members;
 use room_membership::joined_non_space_room;
+mod ignored_users;
+mod room_knocks;
 #[cfg(test)]
 #[path = "tests/room_moderation_tests.rs"]
 mod room_moderation_tests;
-mod ignored_users;
-mod room_knocks;
 mod room_notifications;
 mod room_pins;
 mod room_reads;
@@ -320,6 +320,9 @@ mod room_reads;
 use room_knocks::knock_member_events_request;
 mod contacts;
 mod message_actions;
+mod search_filters;
+mod search_media;
+mod search_media_cache;
 mod search_query;
 use search_query::begin_message_search;
 use search_query::message_matches_search_terms;
@@ -341,10 +344,8 @@ mod search_results;
 use search_results::insert_latest_search_result;
 use search_results::paginate_message_search_results;
 use search_results::search_result_from_event;
-mod search_execution;
-#[cfg(test)]
-use search_execution::search_messages_with_client;
 mod history_api;
+mod search_execution;
 #[macro_use]
 mod ffi_lifecycle;
 declare_lifecycle_api!();

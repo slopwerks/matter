@@ -5,6 +5,7 @@ use super::*;
 pub(super) async fn load_older_search_history(
     client: &Client,
     room: &Room,
+    index_text: bool,
 ) -> Result<(bool, usize), String> {
     let mut metrics = search_metrics::SearchMetrics::new("history_page", true);
     let (room_cache, _drop_handles) = room.event_cache().await.map_err(|error| {
@@ -27,7 +28,7 @@ pub(super) async fn load_older_search_history(
     metrics.phase("history_fetch_decrypt_cache", started);
     let event_count = outcome.events.len();
     metrics.count("raw_events", event_count);
-    if event_count > 0 {
+    if index_text && event_count > 0 {
         index_search_events(client, room, &room_cache, outcome.events).await?;
     }
     Ok((outcome.reached_start, event_count))
@@ -155,7 +156,7 @@ pub(super) async fn backfill_room_search_history(
         });
     }
 
-    let (reached_start, remote_events) = load_older_search_history(client, room).await?;
+    let (reached_start, remote_events) = load_older_search_history(client, room, true).await?;
     if reached_start {
         SEARCH_HISTORY_COMPLETE.lock().await.insert(key);
     }
@@ -173,4 +174,81 @@ pub(super) async fn backfill_message_search(
         .await
         .ok_or_else(|| api_err("search", "No client created.".to_string()))?;
     backfill_message_search_with_client(&client, room_id).await
+}
+
+pub(super) async fn backfill_media_search(
+    room_id: Option<String>,
+) -> Result<MessageSearchBackfill, String> {
+    let client = get_client()
+        .await
+        .ok_or_else(|| api_err("search", "No client created.".to_owned()))?;
+    backfill_media_search_with_client(&client, room_id).await
+}
+
+pub(super) async fn backfill_media_search_with_client(
+    client: &Client,
+    room_id: Option<String>,
+) -> Result<MessageSearchBackfill, String> {
+    let mut metrics = search_metrics::SearchMetrics::new("media_backfill", room_id.is_some());
+    let room_scoped = room_id.is_some();
+    let scope = message_search_scope_key(client, room_id.as_deref())?;
+    let global_lock = message_search_backfill_lock(&scope).await;
+    let _global_guard = if room_scoped {
+        None
+    } else {
+        Some(global_lock.lock().await)
+    };
+    let rooms = match room_id {
+        Some(id) => vec![get_room_by_id(client, &id)?],
+        None => searchable_rooms(client),
+    };
+    if rooms.is_empty() {
+        return Ok(MessageSearchBackfill {
+            loaded_events: 0,
+            reached_start: true,
+        });
+    }
+    let start = if room_scoped {
+        0
+    } else {
+        SEARCH_CACHE_BACKFILL_PROGRESS
+            .lock()
+            .await
+            .get(&scope)
+            .copied()
+            .unwrap_or(0)
+            % rooms.len()
+    };
+    for distance in 0..rooms.len() {
+        let index = (start + distance) % rooms.len();
+        let room = &rooms[index];
+        let key = message_search_room_key(client, room)?;
+        let lock = message_search_backfill_lock(&key).await;
+        let _guard = lock.lock().await;
+        if SEARCH_HISTORY_COMPLETE.lock().await.contains(&key) {
+            continue;
+        }
+        let (reached_start, count) = load_older_search_history(client, room, false).await?;
+        if reached_start {
+            SEARCH_HISTORY_COMPLETE.lock().await.insert(key);
+        }
+        if !room_scoped {
+            SEARCH_CACHE_BACKFILL_PROGRESS
+                .lock()
+                .await
+                .insert(scope.clone(), (index + 1) % rooms.len());
+        }
+        metrics.count("loaded_events", count);
+        return Ok(MessageSearchBackfill {
+            loaded_events: count.min(u32::MAX as usize) as u32,
+            reached_start: reached_start && room_scoped,
+        });
+    }
+    if !room_scoped {
+        SEARCH_CACHE_BACKFILL_PROGRESS.lock().await.remove(&scope);
+    }
+    Ok(MessageSearchBackfill {
+        loaded_events: 0,
+        reached_start: true,
+    })
 }

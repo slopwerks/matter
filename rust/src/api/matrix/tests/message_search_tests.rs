@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use super::{
     backfill_message_search_with_client, insert_latest_search_result, message_matches_search_terms,
     message_search_index_query, message_search_room_key, message_search_terms,
-    ordered_event_cache_chunk_ids, paginate_message_search_results, search_messages_with_client,
-    MessageSearchResult, SEARCH_HISTORY_COMPLETE,
+    ordered_event_cache_chunk_ids, paginate_message_search_results, MessageSearchResult,
+    SEARCH_HISTORY_COMPLETE,
 };
 use matrix_sdk::{
     ruma::{event_id, room_id, user_id},
@@ -20,6 +20,25 @@ use tantivy::{
     schema::{Schema, STRING, TEXT},
     Index,
 };
+
+async fn search_messages_with_client(
+    client: &matrix_sdk::Client,
+    query: String,
+    room_id: Option<String>,
+    offset: u32,
+    limit: u32,
+    ignored: Option<Vec<String>>,
+) -> Result<super::MessageSearchPage, String> {
+    super::search_execution::search_messages_with_client(
+        client,
+        query,
+        room_id,
+        (offset, limit),
+        ignored,
+        None,
+    )
+    .await
+}
 
 fn search_count(body: &str, query: &str) -> usize {
     let mut schema = Schema::builder();
@@ -87,6 +106,10 @@ fn edited_search_result_replaces_the_original_target() {
         timestamp: "10".to_owned(),
         is_dm: false,
         is_edited,
+        media: None,
+        thumbnail_source_json: None,
+        thumbnail_size: None,
+        links: Vec::new(),
     };
     let mut results = HashMap::new();
 
@@ -126,6 +149,10 @@ fn message_search_pages_skip_results_without_reloading_the_first_page() {
         timestamp: "10".to_owned(),
         is_dm: false,
         is_edited: false,
+        media: None,
+        thumbnail_source_json: None,
+        thumbnail_size: None,
+        links: Vec::new(),
     };
     let results = vec![result("$first"), result("$second"), result("$third")];
 
@@ -164,6 +191,496 @@ fn cached_message_chunks_are_indexed_oldest_first() {
         ordered_event_cache_chunk_ids(chunks).unwrap(),
         [id(0), id(1), id(2)]
     );
+}
+
+#[test]
+fn search_filters_validate_sender_and_half_open_dates() {
+    use super::MessageSearchFilters;
+    for filters in [
+        MessageSearchFilters {
+            sender_id: Some("alice".to_owned()),
+            ..Default::default()
+        },
+        MessageSearchFilters {
+            start_timestamp_ms: Some(-1),
+            ..Default::default()
+        },
+        MessageSearchFilters {
+            start_timestamp_ms: Some(100),
+            end_timestamp_ms: Some(100),
+            ..Default::default()
+        },
+    ] {
+        assert!(filters.validate().is_err());
+    }
+    let filters = MessageSearchFilters {
+        sender_id: Some("@alice:example.org:8448".to_owned()),
+        start_timestamp_ms: Some(100),
+        end_timestamp_ms: Some(200),
+        ..Default::default()
+    };
+    assert!(filters.validate().is_ok());
+    assert!(!filters.matches_timestamp(99));
+    assert!(filters.matches_timestamp(100));
+    assert!(filters.matches_timestamp(199));
+    assert!(!filters.matches_timestamp(200));
+}
+
+#[test]
+fn media_filters_use_matrix_msgtypes_including_encrypted_attachments() {
+    use super::{MessageSearchFilters, MessageSearchKind};
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+    for (msgtype, expected) in [
+        ("m.image", MessageSearchKind::Image),
+        ("m.video", MessageSearchKind::Video),
+        ("m.audio", MessageSearchKind::Audio),
+        ("m.file", MessageSearchKind::File),
+    ] {
+        let content: RoomMessageEventContent = serde_json::from_value(serde_json::json!({
+            "msgtype": msgtype, "body": "document.png", "file": {
+                "url": "mxc://example.org/media", "v": "v2",
+                "key": { "kty": "oct", "key_ops": ["encrypt", "decrypt"], "alg": "A256CTR", "k": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ext": true },
+                "iv": "AAAAAAAAAAAAAAAAAAAAAA", "hashes": {"sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+            }
+        })).unwrap();
+        for kind in [
+            MessageSearchKind::Image,
+            MessageSearchKind::Video,
+            MessageSearchKind::Audio,
+            MessageSearchKind::File,
+            MessageSearchKind::Link,
+        ] {
+            assert_eq!(
+                MessageSearchFilters {
+                    kind: Some(kind),
+                    ..Default::default()
+                }
+                .matches_content(&content),
+                kind == expected
+            );
+        }
+    }
+}
+
+#[test]
+fn search_media_preserves_encrypted_sources_and_preview_metadata() {
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+    let encrypted = serde_json::json!({
+        "url": "mxc://example.org/media", "v": "v2",
+        "key": { "kty": "oct", "key_ops": ["decrypt", "encrypt"], "alg": "A256CTR", "k": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ext": true },
+        "iv": "AAAAAAAAAAAAAAAAAAAAAA", "hashes": {"sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+    });
+    let result = MessageSearchResult {
+        room_id: "!room:example.org".to_owned(),
+        room_name: "Room".to_owned(),
+        room_avatar_url: None,
+        event_id: "$original".to_owned(),
+        sender_id: "@alice:example.org".to_owned(),
+        sender_name: "Alice".to_owned(),
+        body: "caption".to_owned(),
+        timestamp: "1000".to_owned(),
+        is_dm: false,
+        is_edited: true,
+        media: None,
+        thumbnail_source_json: None,
+        thumbnail_size: None,
+        links: Vec::new(),
+    };
+    for (msgtype, kind) in [
+        ("m.image", super::MessageType::Image),
+        ("m.video", super::MessageType::Video),
+        ("m.audio", super::MessageType::File),
+        ("m.file", super::MessageType::File),
+    ] {
+        let event = serde_json::json!({"content": {
+            "msgtype": msgtype, "body": "caption", "filename": "original.bin",
+            "file": encrypted,
+            "m.spoiler": {"reason": "spoiler"},
+            "info": {
+                "size": 12345, "mimetype": "application/octet-stream",
+                "w": 640, "h": 360, "duration": 3000,
+                "thumbnail_file": encrypted,
+                "thumbnail_info": {"size": 1024},
+                "xyz.amorgan.blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+            }
+        }});
+        let content: RoomMessageEventContent =
+            serde_json::from_value(event["content"].clone()).unwrap();
+        let (media, thumbnail, size) = super::search_media::media(&content, &event, &result, true);
+        let media = media.unwrap();
+        assert_eq!(
+            std::mem::discriminant(&media.msg_type),
+            std::mem::discriminant(&kind)
+        );
+        assert_eq!(media.id, "$original");
+        assert_eq!(media.timestamp, "1000");
+        assert!(media.is_me && media.is_edited);
+        assert_eq!(media.filename.as_deref(), Some("original.bin"));
+        assert_eq!(media.caption.as_deref(), Some("caption"));
+        assert_eq!(media.file_size, Some(12345));
+        assert!(media.image_url.is_none());
+        let source: serde_json::Value =
+            serde_json::from_str(media.media_source_json.as_ref().unwrap()).unwrap();
+        assert_eq!(source["file"], encrypted);
+        let metadata = media.image_metadata.unwrap();
+        assert!(metadata.spoiler);
+        assert_eq!(metadata.spoiler_reason.as_deref(), Some("spoiler"));
+        if matches!(kind, super::MessageType::Image | super::MessageType::Video) {
+            assert_eq!(media.image_width, Some(640));
+            assert_eq!(media.image_height, Some(360));
+            assert_eq!(size, Some(1024));
+            let thumbnail: serde_json::Value =
+                serde_json::from_str(thumbnail.as_ref().unwrap()).unwrap();
+            assert_eq!(thumbnail["file"], encrypted);
+        }
+        if msgtype == "m.video" || msgtype == "m.audio" {
+            assert_eq!(media.duration_ms, Some(3000));
+        }
+    }
+}
+
+#[test]
+fn link_filter_finds_html_links_but_not_reply_quotes_or_unsafe_schemes() {
+    use super::{MessageSearchFilters, MessageSearchKind};
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+    let filters = MessageSearchFilters {
+        kind: Some(MessageSearchKind::Link),
+        ..Default::default()
+    };
+    assert!(
+        filters.matches_content(&RoomMessageEventContent::text_plain(
+            "链接：https://example.org/path，请查收"
+        ))
+    );
+    assert!(
+        filters.matches_content(&RoomMessageEventContent::text_plain(
+            "see https://example.org/path"
+        ))
+    );
+    assert!(filters.matches_content(&RoomMessageEventContent::text_html(
+        "click here",
+        "<a href='https://example.org'>click here</a>"
+    )));
+    assert!(
+        !filters.matches_content(&RoomMessageEventContent::text_html(
+            "click here",
+            "<a href='javascript:alert(1)'>click here</a>"
+        ))
+    );
+    assert!(!filters.matches_content(&RoomMessageEventContent::text_html(
+        "> <@alice:example.org> https://example.org\n\nno link in reply",
+        "<mx-reply><blockquote><a href='https://example.org'>quoted</a></blockquote></mx-reply>no link in reply"
+    )));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filter_only_search_paginates_after_sender_date_and_attachment_filters() {
+    use super::{MessageSearchFilters, MessageSearchKind};
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .logged_in_with_token(
+            "1234".to_owned(),
+            user_id!("@filter-search:localhost").to_owned(),
+            "FILTER_SEARCH".into(),
+        )
+        .on_builder(|builder| builder.search_index_store(SearchIndexStoreKind::InMemory))
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    let room_id = room_id!("!filtered-media:localhost");
+    let events = EventFactory::new()
+        .room(room_id)
+        .sender(user_id!("@alice:localhost"));
+    let file: RoomMessageEventContent = serde_json::from_value(serde_json::json!({
+        "msgtype": "m.file", "body": "report.pdf", "url": "mxc://localhost/report"
+    }))
+    .unwrap();
+    let mut builder = JoinedRoomBuilder::new(room_id);
+    for index in 0..80 {
+        let id = matrix_sdk::ruma::OwnedEventId::try_from(format!("$filtered-{index}")).unwrap();
+        let content = if index % 2 == 0 {
+            file.clone()
+        } else {
+            RoomMessageEventContent::text_plain("report.pdf")
+        };
+        builder = builder.add_timeline_event(
+            events
+                .event(content)
+                .event_id(&id)
+                .server_ts((index + 1) * 1000),
+        );
+    }
+    builder = builder.add_timeline_event(
+        events
+            .event(file)
+            .sender(user_id!("@bob:localhost"))
+            .event_id(event_id!("$bob-file"))
+            .server_ts(60_000),
+    );
+    server.sync_room(&client, builder).await;
+    let filters = MessageSearchFilters {
+        sender_id: Some("@alice:localhost".to_owned()),
+        start_timestamp_ms: Some(3_000),
+        end_timestamp_ms: Some(20_000),
+        kind: Some(MessageSearchKind::File),
+    };
+    let mut ids = Vec::new();
+    for (offset, count, more) in [(0, 4, true), (4, 4, true), (8, 1, false)] {
+        let page = super::search_execution::search_messages_with_client(
+            &client,
+            String::new(),
+            Some(room_id.to_string()),
+            (offset, 4),
+            Some(Vec::new()),
+            Some(filters.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.results.len(), count);
+        assert_eq!(page.has_more, more);
+        ids.extend(page.results.into_iter().map(|result| result.event_id));
+    }
+    assert_eq!(
+        ids,
+        (1..=9)
+            .rev()
+            .map(|index| format!("$filtered-{}", index * 2))
+            .collect::<Vec<_>>()
+    );
+    let global = super::search_execution::search_messages_with_client(
+        &client,
+        "report".to_owned(),
+        None,
+        (0, 4),
+        Some(Vec::new()),
+        Some(filters.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(global.results.len(), 4);
+    assert_eq!(global.results[0].event_id, "$filtered-18");
+    let ignored = super::search_execution::search_messages_with_client(
+        &client,
+        "report".to_owned(),
+        None,
+        (0, 4),
+        Some(vec!["@alice:localhost".to_owned()]),
+        Some(filters),
+    )
+    .await
+    .unwrap();
+    assert!(ignored.results.is_empty());
+    server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn all_media_categories_search_cached_events_without_index_hydration() {
+    use super::{MessageSearchFilters, MessageSearchKind};
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .logged_in_with_token(
+            "1234".to_owned(),
+            user_id!("@direct-media:localhost").to_owned(),
+            "DIRECT_MEDIA".into(),
+        )
+        .on_builder(|builder| builder.search_index_store(SearchIndexStoreKind::InMemory))
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    let room_id = room_id!("!media-direct:localhost");
+    let events = EventFactory::new()
+        .room(room_id)
+        .sender(user_id!("@alice:localhost"));
+    let mut builder = JoinedRoomBuilder::new(room_id);
+    for index in 0..500u64 {
+        builder = builder.add_timeline_event(
+            events
+                .text_msg("ordinary text")
+                .event_id(
+                    &matrix_sdk::ruma::OwnedEventId::try_from(format!("$text-{index}")).unwrap(),
+                )
+                .server_ts(index + 10_000),
+        );
+    }
+    for (index, kind) in ["m.image", "m.video", "m.audio", "m.file", "m.text"]
+        .into_iter()
+        .enumerate()
+    {
+        let content: RoomMessageEventContent = serde_json::from_value(serde_json::json!({
+            "msgtype": kind, "body": "https://example.org/needle", "url": "mxc://localhost/media"
+        }))
+        .unwrap();
+        builder = builder.add_timeline_event(
+            events
+                .event(content)
+                .event_id(
+                    &matrix_sdk::ruma::OwnedEventId::try_from(format!("$media-{index}")).unwrap(),
+                )
+                .server_ts(index as u64 + 1000),
+        );
+    }
+    let room = server.sync_room(&client, builder).await;
+    for (index, kind) in [
+        MessageSearchKind::Image,
+        MessageSearchKind::Video,
+        MessageSearchKind::Audio,
+        MessageSearchKind::File,
+        MessageSearchKind::Link,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let filters = MessageSearchFilters {
+            kind: Some(kind),
+            ..Default::default()
+        };
+        let terms = vec!["needle".to_owned()];
+        let names = super::search_hydration::SenderNames::new();
+        let ignored = HashSet::new();
+        let (key, generation) = super::begin_message_search(&client, Some(room_id.as_str())).await;
+        let context = super::search_hydration::HydrationContext {
+            client: &client,
+            room: &room,
+            terms: &terms,
+            filters: &filters,
+            ignored: Some(&ignored),
+            is_dm: false,
+            sender_names: &names,
+            search_key: &key,
+            generation,
+        };
+        let mut metrics = super::search_metrics::SearchMetrics::new("test_media_cache", true);
+        let results = super::search_media_cache::search(&context, 2, &mut metrics)
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].0.event_id, format!("$media-{index}"));
+        if index < 4 {
+            assert!(results[0].0.media.is_some());
+        }
+    }
+    server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filtered_edits_keep_original_time_and_use_the_new_content_type() {
+    use super::{MessageSearchFilters, MessageSearchKind};
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .on_builder(|builder| builder.search_index_store(SearchIndexStoreKind::InMemory))
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    let room_id = room_id!("!filtered-edits:localhost");
+    let events = EventFactory::new()
+        .room(room_id)
+        .sender(user_id!("@alice:localhost"));
+    server.sync_room(&client, JoinedRoomBuilder::new(room_id)
+        .add_timeline_event(events.text_msg("old body").event_id(event_id!("$original-filtered")).server_ts(1_000))
+        .add_timeline_event(events.text_msg("* https://example.org/new").edit(event_id!("$original-filtered"), matrix_sdk::ruma::events::room::message::RoomMessageEventContentWithoutRelation::text_plain("https://example.org/new")).event_id(event_id!("$edit-filtered")).server_ts(10_000))
+        .add_timeline_event(events.text_msg("* spoof").edit(event_id!("$original-filtered"), matrix_sdk::ruma::events::room::message::RoomMessageEventContentWithoutRelation::text_plain("https://example.org/spoof")).sender(user_id!("@bob:localhost")).event_id(event_id!("$spoof-filtered")).server_ts(11_000))
+        .add_timeline_event(events.text_msg("https://example.org/removed").event_id(event_id!("$removed-filtered")).server_ts(1_500))
+        .add_timeline_event(events.text_msg("* plain").edit(event_id!("$removed-filtered"), matrix_sdk::ruma::events::room::message::RoomMessageEventContentWithoutRelation::text_plain("no links now")).event_id(event_id!("$removed-edit-filtered")).server_ts(12_000))
+    ).await;
+    let filters = MessageSearchFilters {
+        start_timestamp_ms: Some(1_000),
+        end_timestamp_ms: Some(2_000),
+        kind: Some(MessageSearchKind::Link),
+        ..Default::default()
+    };
+    let page = super::search_execution::search_messages_with_client(
+        &client,
+        String::new(),
+        Some(room_id.to_string()),
+        (0, 30),
+        Some(Vec::new()),
+        Some(filters),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.results.len(), 1);
+    assert_eq!(page.results[0].event_id, "$original-filtered");
+    assert_eq!(page.results[0].timestamp, "1000");
+    assert_eq!(page.results[0].body, "https://example.org/new");
+    assert_eq!(page.results[0].links, vec!["https://example.org/new"]);
+    server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn media_cache_excludes_redacted_messages_and_replacements() {
+    use super::{MessageSearchFilters, MessageSearchKind};
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContentWithoutRelation;
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+    client.event_cache().subscribe().unwrap();
+    let room_id = room_id!("!media-redactions:localhost");
+    let events = EventFactory::new()
+        .room(room_id)
+        .sender(user_id!("@alice:localhost"));
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id)
+                .add_timeline_event(
+                    events
+                        .text_msg("https://example.org/original")
+                        .event_id(event_id!("$media-original"))
+                        .server_ts(1000),
+                )
+                .add_timeline_event(
+                    events
+                        .text_msg("* edit")
+                        .edit(
+                            event_id!("$media-original"),
+                            RoomMessageEventContentWithoutRelation::text_plain(
+                                "https://example.org/edited",
+                            ),
+                        )
+                        .event_id(event_id!("$media-edit"))
+                        .server_ts(2000),
+                )
+                .add_timeline_event(
+                    events
+                        .text_msg("https://example.org/deleted")
+                        .event_id(event_id!("$media-deleted"))
+                        .server_ts(3000),
+                )
+                .add_timeline_event(
+                    events
+                        .redaction(event_id!("$media-edit"))
+                        .event_id(event_id!("$redact-media-edit"))
+                        .server_ts(4000),
+                )
+                .add_timeline_event(
+                    events
+                        .redaction(event_id!("$media-deleted"))
+                        .event_id(event_id!("$redact-media-original"))
+                        .server_ts(5000),
+                ),
+        )
+        .await;
+    let page = super::search_execution::search_messages_with_client(
+        &client,
+        String::new(),
+        Some(room_id.to_string()),
+        (0, 30),
+        Some(Vec::new()),
+        Some(MessageSearchFilters {
+            kind: Some(MessageSearchKind::Link),
+            ..Default::default()
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.results.len(), 1);
+    assert_eq!(page.results[0].event_id, "$media-original");
+    assert_eq!(page.results[0].body, "https://example.org/original");
+    server.verify_and_reset().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -262,6 +779,7 @@ async fn bounded_hydration_stops_before_fetching_a_superseded_query() {
         client: &client,
         room: &room,
         terms: &["needle".to_owned()],
+        filters: &super::MessageSearchFilters::default(),
         ignored: Some(&HashSet::new()),
         is_dm: false,
         sender_names: &names,
@@ -397,6 +915,131 @@ async fn global_search_fetches_remote_history_after_its_cache_is_indexed() {
         .lock()
         .await
         .remove(&message_search_room_key(&client, &room).unwrap());
+    server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn media_backfill_searches_video_without_waiting_for_text_index_migration() {
+    use super::{MessageSearchFilters, MessageSearchKind};
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+    client.event_cache().subscribe().unwrap();
+    let room_id = room_id!("!video-history:localhost");
+    let events = EventFactory::new()
+        .room(room_id)
+        .sender(user_id!("@alice:localhost"));
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id)
+                .set_timeline_limited()
+                .set_timeline_prev_batch("video-older")
+                .add_timeline_event(
+                    events
+                        .text_msg("plain text")
+                        .event_id(event_id!("$video-new"))
+                        .server_ts(3000),
+                ),
+        )
+        .await;
+    let video: matrix_sdk::ruma::events::room::message::RoomMessageEventContent =
+        serde_json::from_value(serde_json::json!({
+            "msgtype": "m.video", "body": "clip.mp4", "url": "mxc://localhost/video"
+        }))
+        .unwrap();
+    server
+        .mock_room_messages()
+        .match_from("video-older")
+        .ok(RoomMessagesResponseTemplate::default().events(vec![events
+            .event(video)
+            .event_id(event_id!("$video-old"))
+            .server_ts(1000)]))
+        .mock_once()
+        .mount()
+        .await;
+    let progress = super::search_history::backfill_media_search_with_client(
+        &client,
+        Some(room_id.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress.loaded_events, 1);
+    assert!(progress.reached_start);
+    let page = super::search_execution::search_messages_with_client(
+        &client,
+        String::new(),
+        Some(room_id.to_string()),
+        (0, 60),
+        Some(Vec::new()),
+        Some(MessageSearchFilters {
+            kind: Some(MessageSearchKind::Video),
+            ..Default::default()
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.results.len(), 1);
+    assert_eq!(page.results[0].event_id, "$video-old");
+    assert!(page.history_complete);
+    let room = client.get_room(room_id).unwrap();
+    SEARCH_HISTORY_COMPLETE
+        .lock()
+        .await
+        .remove(&message_search_room_key(&client, &room).unwrap());
+    server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn global_media_backfill_advances_rooms_without_waiting_for_the_first_to_finish() {
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .logged_in_with_token(
+            "1234".to_owned(),
+            user_id!("@global-media-search:localhost").to_owned(),
+            "GLOBAL_MEDIA_SEARCH".into(),
+        )
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    for (id, token) in [
+        (room_id!("!global-media-a:localhost"), "media-a"),
+        (room_id!("!global-media-b:localhost"), "media-b"),
+    ] {
+        let events = EventFactory::new()
+            .room(id)
+            .sender(user_id!("@alice:localhost"));
+        server
+            .sync_room(
+                &client,
+                JoinedRoomBuilder::new(id)
+                    .set_timeline_limited()
+                    .set_timeline_prev_batch(token)
+                    .add_timeline_event(events.text_msg("recent")),
+            )
+            .await;
+        server
+            .mock_room_messages()
+            .match_from(token)
+            .ok(RoomMessagesResponseTemplate::default()
+                .events(vec![events.text_msg("older")])
+                .end_token(format!("{token}-next")))
+            .mock_once()
+            .mount()
+            .await;
+    }
+    for _ in 0..2 {
+        let progress = super::search_history::backfill_media_search_with_client(&client, None)
+            .await
+            .unwrap();
+        assert_eq!(progress.loaded_events, 1);
+        assert!(!progress.reached_start);
+    }
+    let scope = super::search_history::message_search_scope_key(&client, None).unwrap();
+    super::SEARCH_CACHE_BACKFILL_PROGRESS
+        .lock()
+        .await
+        .remove(&scope);
     server.verify_and_reset().await;
 }
 

@@ -8,6 +8,8 @@ import 'package:matter/pages/chat/latest_message_control.dart';
 import 'package:matter/pages/chat/material_unread_pill.dart';
 import 'package:matter/providers/auth_provider.dart';
 import 'package:matter/providers/chat_provider.dart';
+import 'package:matter/providers/search_navigation_provider.dart';
+import 'package:matter/pages/chat/search_navigation_controls.dart';
 import 'package:matter/src/rust/api/matrix.dart' as rust;
 import 'package:matter/src/rust/api/matrix/unread.dart' as unread;
 import 'package:matter/src/rust/frb_generated.dart';
@@ -314,6 +316,56 @@ void main() {
     rustApi.getUnreadStateCalls = 0;
     rustApi.markRoomAsReadCalls = 0;
   });
+
+  testWidgets(
+    'search navigation locates hits in the existing timeline and closes without leaving chat',
+    (tester) async {
+      const roomId = '!search-navigation:example.org';
+      rustApi.rooms = [_room(roomId)];
+      rustApi.messages = [_msg(r'$one', 1000), _msg(r'$two', 2000)];
+      final container = await _pumpDetailPage(tester, rustApi, roomId: roomId);
+      rust.MessageSearchResult hit(String id) => rust.MessageSearchResult(
+        roomId: roomId,
+        roomName: 'Room',
+        eventId: id,
+        senderId: '@bob:example.org',
+        senderName: 'Bob',
+        body: 'Message $id',
+        timestamp: '1000',
+        isDm: false,
+        isEdited: false,
+        links: const [],
+      );
+      container
+          .read(searchNavigationProvider.notifier)
+          .start(
+            SearchNavigationSession(
+              query: 'Message',
+              roomId: roomId,
+              filters: const rust.MessageSearchFilters(),
+              sharedMedia: false,
+              results: [hit(r'$two'), hit(r'$one')],
+              selectedRoomId: roomId,
+              selectedEventId: r'$two',
+              hasMore: false,
+              historyComplete: true,
+            ),
+          );
+      await tester.pumpAndSettle();
+      expect(find.byType(SearchNavigationControls), findsOneWidget);
+      await tester.tap(find.byTooltip('下一条结果（较早）'));
+      await tester.pumpAndSettle();
+      final navigation = container.read(searchNavigationProvider);
+      expect(navigation.session!.selectedEventId, r'$one');
+      expect(navigation.error, isNull);
+      expect(navigation.busy, isFalse);
+      await tester.tap(find.byTooltip('关闭搜索导航'));
+      await tester.pumpAndSettle();
+      expect(container.read(searchNavigationProvider).session, isNull);
+      expect(find.byType(ChatDetailPage), findsOneWidget);
+      expect(find.byType(SearchNavigationControls), findsNothing);
+    },
+  );
 
   testWidgets(
     'LatestMessageControl clips ink to the capsule height while keeping a 48dp hit target',

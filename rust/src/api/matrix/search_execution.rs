@@ -8,24 +8,36 @@ pub(super) async fn search_messages(
     offset: u32,
     limit: u32,
     ignored_user_ids: Option<Vec<String>>,
+    filters: Option<MessageSearchFilters>,
 ) -> Result<MessageSearchPage, String> {
     let client = get_client()
         .await
         .ok_or_else(|| api_err("search", "No client created.".to_string()))?;
-    search_messages_with_client(&client, query, room_id, offset, limit, ignored_user_ids).await
+    search_messages_with_client(
+        &client,
+        query,
+        room_id,
+        (offset, limit),
+        ignored_user_ids,
+        filters,
+    )
+    .await
 }
 
 pub(super) async fn search_messages_with_client(
     client: &Client,
     query: String,
     room_id: Option<String>,
-    offset: u32,
-    limit: u32,
+    pagination: (u32, u32),
     ignored_user_ids: Option<Vec<String>>,
+    filters: Option<MessageSearchFilters>,
 ) -> Result<MessageSearchPage, String> {
+    let (offset, limit) = pagination;
+    let filters = filters.unwrap_or_default();
+    filters.validate()?;
     let mut metrics = search_metrics::SearchMetrics::new("query", room_id.is_some());
     let terms = message_search_terms(query.trim());
-    if terms.is_empty() {
+    if terms.is_empty() && !filters.is_active() {
         return Ok(MessageSearchPage {
             results: Vec::new(),
             has_more: false,
@@ -42,7 +54,7 @@ pub(super) async fn search_messages_with_client(
         searchable_rooms(client)
     };
     let ignored_user_ids = ignored_user_ids.map(|ids| ids.into_iter().collect::<HashSet<_>>());
-    let index_query = message_search_index_query(&terms);
+    let index_query = filters.index_query(&terms);
     let offset = offset as usize;
     let limit = limit.max(1) as usize;
     let result_target = offset.saturating_add(limit).saturating_add(1);
@@ -58,18 +70,22 @@ pub(super) async fn search_messages_with_client(
         if !message_search_is_current(&search_key, search_generation).await {
             return Err(message_search_cancelled());
         }
-        let cache_complete = match cached_search_backfill_complete(client, &room).await {
-            Ok(complete) => complete,
-            Err(error) => {
-                app_log(
-                    "warn",
-                    "search",
-                    format!(
-                        "Could not inspect search backfill state for {}: {error}",
-                        room.room_id()
-                    ),
-                );
-                false
+        let cache_complete = if filters.kind.is_some() {
+            true
+        } else {
+            match cached_search_backfill_complete(client, &room).await {
+                Ok(complete) => complete,
+                Err(error) => {
+                    app_log(
+                        "warn",
+                        "search",
+                        format!(
+                            "Could not inspect search backfill state for {}: {error}",
+                            room.room_id()
+                        ),
+                    );
+                    false
+                }
             }
         };
         let key = message_search_room_key(client, &room)?;
@@ -79,6 +95,33 @@ pub(super) async fn search_messages_with_client(
             Ok(false) | Err(_) => is_dm_by_members(&room).await,
         };
         let sender_names = search_hydration::SenderNames::new();
+        if filters.kind.is_some() {
+            let context = search_hydration::HydrationContext {
+                client,
+                room: &room,
+                terms: &terms,
+                filters: &filters,
+                ignored: ignored_user_ids.as_ref(),
+                is_dm,
+                sender_names: &sender_names,
+                search_key: &search_key,
+                generation: search_generation,
+            };
+            match search_media_cache::search(&context, room_target, &mut metrics).await {
+                Ok(matches) => {
+                    successful_rooms += 1;
+                    for (result, timestamp, event_id) in matches {
+                        insert_latest_search_result(&mut results, result, timestamp, event_id);
+                    }
+                }
+                Err(error) if room_scoped => return Err(error),
+                Err(error) => room_failures.push(error),
+            }
+            if !message_search_is_current(&search_key, search_generation).await {
+                return Err(message_search_cancelled());
+            }
+            continue;
+        }
         let mut raw_offset = 0usize;
         let mut room_result_ids = HashSet::new();
         let mut room_succeeded = false;
@@ -116,6 +159,7 @@ pub(super) async fn search_messages_with_client(
                 client,
                 room: &room,
                 terms: &terms,
+                filters: &filters,
                 ignored: ignored_user_ids.as_ref(),
                 is_dm,
                 sender_names: &sender_names,

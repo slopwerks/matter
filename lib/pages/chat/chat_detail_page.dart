@@ -61,6 +61,9 @@ import 'room_sticker_packs_page.dart';
 import 'room_metadata_patch.dart';
 import 'room_state_edit_tracker.dart';
 import 'search_page.dart';
+import '../../providers/search_navigation_provider.dart';
+import 'search_navigation_controls.dart';
+import 'open_search_result.dart';
 import 'send_flight.dart';
 import 'timeline/timeline_clustering.dart' show clusterTimelineMessages;
 import 'timeline/timeline_plus_one.dart' show plusOneEligibleIds;
@@ -93,6 +96,13 @@ class ChatDetailPage extends ConsumerStatefulWidget {
   static void handleSystemBack(GlobalKey chatKey) {
     final state = chatKey.currentState;
     if (state is _ChatDetailPageState) state._handleSystemBack();
+  }
+
+  static void jumpToMessage(GlobalKey chatKey, String messageId) {
+    final state = chatKey.currentState;
+    if (state is _ChatDetailPageState) {
+      unawaited(state._jumpToInitialMessage(messageId));
+    }
   }
 
   final bool detailsPanelOpen;
@@ -196,8 +206,9 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
 
   /// Last copy of each repeated text message; those rows show the inline +1.
   Set<String> _plusOneIds = const {};
-  List<DateBoundary> _floatingDateBoundariesCache = const [];
-  List<GlobalKey> _floatingDateSeparatorKeysCache = const [];
+  final _floatingDateMessageTimestamps = ValueNotifier<Map<GlobalKey, String>>(
+    const {},
+  );
   bool _hasTimelineGroups = false;
   late String _roomName;
   String? _avatarUrl;
@@ -629,7 +640,25 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
       _setInputPanelMode(InputPanelMode.none);
       return;
     }
+    if (_hasSearchNavigation) {
+      _closeSearchNavigation();
+      return;
+    }
     widget.onBack?.call();
+  }
+
+  bool get _hasSearchNavigation =>
+      ref.read(searchNavigationProvider).session?.selectedRoomId ==
+      widget.roomId;
+
+  void _closeSearchNavigation() {
+    ref.read(searchNavigationProvider.notifier).close();
+    _messageJumpGeneration++;
+    _isJumpingToMessage = false;
+    _jumpHighlight.value = null;
+    if (_initialMessageJumpPending) {
+      setState(() => _initialMessageJumpPending = false);
+    }
   }
 
   @override
@@ -1458,6 +1487,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     _sentNoticeTimer?.cancel();
     _forwardNoticeTimer?.cancel();
     _jumpHighlight.dispose();
+    _floatingDateMessageTimestamps.dispose();
     _timelineAttached?.complete();
     _timelineAttached = null;
     _scrollController.dispose();
@@ -1986,7 +2016,12 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
       _jumpHighlight.value = null;
       _jumpHighlight.value = messageId;
       HapticFeedback.selectionClick();
-      if (_focusedBrowsing) {
+      final showHistoryNotice = _hasSearchNavigation
+          ? ref
+                .read(searchNavigationProvider.notifier)
+                .claimHistoryNotice(widget.roomId, messageId)
+          : _focusedBrowsing;
+      if (showHistoryNotice) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('正在浏览历史消息，可继续滚动或回到最新'),
@@ -2020,11 +2055,19 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   }
 
   Future<void> _jumpToInitialMessage(String messageId) async {
+    final generation = _messageJumpGeneration + 1;
     try {
-      await _jumpToMessage(messageId);
+      final located = await _jumpToMessage(messageId);
+      if (mounted && generation == _messageJumpGeneration) {
+        ref
+            .read(searchNavigationProvider.notifier)
+            .reportLocation(widget.roomId, messageId, located);
+      }
     } finally {
       if (mounted) {
-        if (_focusedBrowsing && !_messageIndex.containsKey(messageId)) {
+        if (generation == _messageJumpGeneration &&
+            _focusedBrowsing &&
+            !_messageIndex.containsKey(messageId)) {
           _exitFocusedBrowsing(scrollToLatest: false, cancelPendingJump: false);
         }
         setState(() => _initialMessageJumpPending = false);
@@ -2032,20 +2075,83 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     }
   }
 
-  Future<void> _openMessageSearch() async {
+  Future<void> _openMessageSearch({
+    bool sharedMedia = false,
+    SearchNavigationSession? initialSearch,
+  }) async {
     if (_searchRouteOpen) return;
+    final account = ref.read(activeUserIdProvider);
+    final roomId = widget.roomId;
     _searchRouteOpen = true;
+    MessageSearchResult? selectedResult;
     try {
       final messageId = await ChatSearchPage.open(
         context,
-        roomId: widget.roomId,
+        roomId: initialSearch == null ? widget.roomId : initialSearch.roomId,
+        sharedMedia: sharedMedia,
+        initialSearch: initialSearch,
+        onResultSelected: (result) => selectedResult = result,
       );
-      if (messageId != null && mounted) {
-        await _jumpToMessage(messageId);
+      if (messageId != null &&
+          mounted &&
+          widget.roomId == roomId &&
+          ref.read(activeUserIdProvider) == account) {
+        final selected = selectedResult;
+        if (selected != null && selected.roomId != roomId) {
+          await openSearchResult(context, ref, selected, replace: true);
+          return;
+        }
+        final located = await _jumpToMessage(messageId);
+        if (mounted) {
+          ref
+              .read(searchNavigationProvider.notifier)
+              .reportLocation(roomId, messageId, located);
+        }
       }
     } finally {
       _searchRouteOpen = false;
     }
+  }
+
+  Future<void> _navigateSearchResult(int direction) async {
+    await ref.read(searchNavigationProvider.notifier).navigate(direction, (
+      result,
+    ) async {
+      if (!mounted) return false;
+      if (result.roomId == widget.roomId) return _jumpToMessage(result.eventId);
+      return openSearchResult(context, ref, result, replace: true);
+    });
+  }
+
+  Widget _buildUnreadJumpControl({
+    required unread.RoomUnreadState? entryUnread,
+    required bool unreadLoading,
+    required bool unreadUnavailable,
+  }) {
+    final unreadCountDisplay =
+        _unreadNavigation?.candidateCount ?? entryUnread?.unreadCount ?? 0;
+    return MaterialUnreadPill(
+      label: _unreadScanError != null
+          ? '加载失败 · 重试'
+          : unreadUnavailable
+          ? '暂无可定位的未读'
+          : _unreadNeedsHistoryFallback
+          ? '查看较早消息'
+          : unreadLoading
+          ? '正在定位未读…'
+          : unreadCountDisplay > 0
+          ? '$unreadCountDisplay 条新消息'
+          : '未读消息',
+      loading: unreadLoading,
+      failed: _unreadScanError != null,
+      below: _unreadDirection == AxisDirection.down,
+      onMarkRead: _markingEntryRead ? null : _markEntryRead,
+      onJump: unreadUnavailable || unreadLoading
+          ? null
+          : _unreadScanError != null
+          ? _retryUnreadPages
+          : _jumpToFirstUnread,
+    );
   }
 
   Future<void> _openAudioSource() async {
@@ -2078,6 +2184,8 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
         unawaited(_openMessageSearch());
       case RoomPanelAction.pins:
         unawaited(_openPinnedMessages());
+      case RoomPanelAction.media:
+        unawaited(_openMessageSearch(sharedMedia: true));
       case RoomPanelAction.manage:
         break;
     }
@@ -2933,12 +3041,10 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     _hasTimelineGroups = _timelineEntries.any(
       (entry) => entry.type == _TimelineEntryType.group,
     );
-    _floatingDateBoundariesCache = _buildFloatingDateBoundaries(
-      _timelineEntries,
-    );
-    _floatingDateSeparatorKeysCache = _buildFloatingDateSeparatorKeys(
-      _timelineEntries,
-    );
+    _floatingDateMessageTimestamps.value = {
+      for (final message in displayedMessages)
+        _messageAnchorKeys[message.id]!: message.timestamp,
+    };
   }
 
   List<_TimelineEntry> _buildTimelineEntries(List<MessageGroup> groups) {
@@ -3094,6 +3200,9 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
       messageCacheOwnerProvider(widget.roomId),
     );
     final activeUserId = ref.watch(activeUserIdProvider) ?? 'anonymous';
+    final searchNavigation = ref.watch(searchNavigationProvider);
+    final showSearchNavigation =
+        searchNavigation.session?.selectedRoomId == widget.roomId;
     final historyKey = (roomId: widget.roomId, userId: activeUserId);
     final history = ref.watch(messageHistoryCursorProvider(historyKey));
     if (_liveHistoryKey != historyKey ||
@@ -3387,14 +3496,27 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
         canPop:
             !_paneVisible ||
             (!selectingText &&
+                !showSearchNavigation &&
                 (!widget.detailsPanelOpen || !widget.nativeChatRoute) &&
                 (!widget.embedded &&
                     _inputPanelMode == InputPanelMode.none &&
                     !keyboardVisible)),
         onPopInvokedWithResult: (didPop, _) {
-          if (didPop || !_paneVisible) return;
+          if (didPop) {
+            if (_hasSearchNavigation) {
+              ref.read(searchNavigationProvider.notifier).close();
+            }
+            return;
+          }
+          if (!_paneVisible) return;
           if (selectingText) {
             ref.read(textSelectionTargetProvider.notifier).clear();
+            return;
+          }
+          if (showSearchNavigation &&
+              _inputPanelMode == InputPanelMode.none &&
+              !keyboardVisible) {
+            _closeSearchNavigation();
             return;
           }
           if (widget.nativeChatRoute && widget.detailsPanelOpen) return;
@@ -3810,8 +3932,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                 FloatingDateHeader(
                   scrollController: _scrollController,
                   scrollViewportKey: _scrollViewportKey,
-                  boundaries: _floatingDateBoundariesCache,
-                  separatorKeys: _floatingDateSeparatorKeysCache,
+                  messageTimestamps: _floatingDateMessageTimestamps,
                   topInset:
                       headerInset +
                       pinnedStackHeight +
@@ -3819,64 +3940,93 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                       unreadHeight,
                 ),
               AnimatedPositioned(
+                left: showSearchNavigation ? 16 : null,
                 right: 16,
                 bottom: messageBottomPadding + 12,
                 duration: animatePanelChange
                     ? const Duration(milliseconds: 180)
                     : Duration.zero,
                 curve: Curves.easeOutCubic,
-                child: LatestMessageControl(
-                  unreadControl: showUnreadPill
-                      ? ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: math.max(0, mediaQuery.size.width - 32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (showSearchNavigation && showUnreadPill)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _buildUnreadJumpControl(
+                          entryUnread: entryUnread,
+                          unreadLoading: unreadLoading,
+                          unreadUnavailable: unreadUnavailable,
+                        ),
+                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        if (showSearchNavigation) ...[
+                          Expanded(
+                            child: SearchNavigationControls(
+                              state: searchNavigation,
+                              onPrevious: () =>
+                                  unawaited(_navigateSearchResult(-1)),
+                              onNext: () => unawaited(_navigateSearchResult(1)),
+                              onRetry: () => unawaited(
+                                _navigateSearchResult(
+                                  searchNavigation.retryDirection,
+                                ),
+                              ),
+                              onResults: () => unawaited(
+                                _openMessageSearch(
+                                  sharedMedia:
+                                      searchNavigation.session!.sharedMedia,
+                                  initialSearch: searchNavigation.session,
+                                ),
+                              ),
+                              onClose: _closeSearchNavigation,
+                            ),
                           ),
-                          child: Builder(
-                            builder: (context) {
-                              final unreadCountDisplay =
-                                  _unreadNavigation?.candidateCount ??
-                                  entryUnread.unreadCount;
-                              return MaterialUnreadPill(
-                                label: _unreadScanError != null
-                                    ? '加载失败 · 重试'
-                                    : unreadUnavailable
-                                    ? '暂无可定位的未读'
-                                    : _unreadNeedsHistoryFallback
-                                    ? '查看较早消息'
-                                    : unreadLoading
-                                    ? '正在定位未读…'
-                                    : unreadCountDisplay > 0
-                                    ? '$unreadCountDisplay 条新消息'
-                                    : '未读消息',
-                                loading: unreadLoading,
-                                failed: _unreadScanError != null,
-                                below: _unreadDirection == AxisDirection.down,
-                                onMarkRead: _markingEntryRead
-                                    ? null
-                                    : _markEntryRead,
-                                onJump: unreadUnavailable || unreadLoading
-                                    ? null
-                                    : _unreadScanError != null
-                                    ? _retryUnreadPages
-                                    : _jumpToFirstUnread,
-                              );
+                          if (showLatest || showUnreadPill)
+                            const SizedBox(width: 8),
+                        ],
+                        if (!showSearchNavigation ||
+                            showLatest ||
+                            showUnreadPill)
+                          LatestMessageControl(
+                            compact: showSearchNavigation,
+                            unreadControl:
+                                showUnreadPill && !showSearchNavigation
+                                ? ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: math.max(
+                                        0,
+                                        mediaQuery.size.width - 32,
+                                      ),
+                                    ),
+                                    child: _buildUnreadJumpControl(
+                                      entryUnread: entryUnread,
+                                      unreadLoading: unreadLoading,
+                                      unreadUnavailable: unreadUnavailable,
+                                    ),
+                                  )
+                                : null,
+                            visible: showUnreadPill || showLatest,
+                            showSentNotice: _showSentNotice,
+                            onPressed: () {
+                              if (_focusedBrowsing) {
+                                _exitFocusedBrowsing();
+                              } else {
+                                // A pin's context may still be in flight before focused
+                                // browsing starts. Do not let it override this action.
+                                _messageJumpGeneration++;
+                                _isJumpingToMessage = false;
+                                _scrollToLatest();
+                              }
                             },
                           ),
-                        )
-                      : null,
-                  visible: showUnreadPill || showLatest,
-                  showSentNotice: _showSentNotice,
-                  onPressed: () {
-                    if (_focusedBrowsing) {
-                      _exitFocusedBrowsing();
-                    } else {
-                      // A pin's context may still be in flight before focused
-                      // browsing starts. Do not let it override this action.
-                      _messageJumpGeneration++;
-                      _isJumpingToMessage = false;
-                      _scrollToLatest();
-                    }
-                  },
+                      ],
+                    ),
+                  ],
                 ),
               ),
               if (_forwardNoticeRoom case final room?)
@@ -3968,41 +4118,6 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
         ),
       ),
     );
-  }
-
-  /// Day boundaries (oldest → newest) for the floating date header.
-  List<DateBoundary> _buildFloatingDateBoundaries(
-    List<_TimelineEntry> timelineEntries,
-  ) {
-    final labels = <String>[];
-    for (final entry in timelineEntries) {
-      if (entry.type == _TimelineEntryType.date && entry.dateLabel != null) {
-        labels.add(entry.dateLabel!);
-      }
-    }
-    final reversed = labels.reversed.toList();
-    return [
-      for (var i = 0; i < reversed.length; i++)
-        DateBoundary(
-          label: reversed[i],
-          // A synthetic monotonic key is enough to order boundaries; the real
-          // positioning comes from the separator geometry.
-          leadingTimestamp: '${i + 1}',
-        ),
-    ];
-  }
-
-  /// Date separator anchors ordered oldest → newest.
-  List<GlobalKey> _buildFloatingDateSeparatorKeys(
-    List<_TimelineEntry> timelineEntries,
-  ) {
-    final keys = <GlobalKey>[];
-    for (final entry in timelineEntries) {
-      if (entry.type == _TimelineEntryType.date && entry.separatorKey != null) {
-        keys.add(entry.separatorKey!);
-      }
-    }
-    return keys.reversed.toList();
   }
 
   /// Floating glass top bar: back/avatar/title plus the room actions. The
@@ -4283,6 +4398,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
             avatarUrl: _avatarUrl,
             onRoomClosed: widget.onRoomLeft,
             onRoomDetailsChanged: _handleRoomDetailsChanged,
+            onTimelineAction: _openPanelAction,
           ),
         ),
       );
