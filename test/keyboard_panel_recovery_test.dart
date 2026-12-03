@@ -8,10 +8,13 @@ import 'package:matter/pages/chat/chat_detail_page.dart';
 import 'package:matter/pages/chat/composer/composer_text_field.dart';
 import 'package:matter/pages/chat/message_input.dart';
 import 'package:matter/pages/chat/message_group.dart';
+import 'package:matter/pages/chat/timeline/timeline_text_bubble.dart';
 import 'package:matter/pages/chat/composer_picker_panel.dart';
 import 'package:matter/pages/chat/attachment_media_gallery.dart';
 import 'package:matter/providers/auth_provider.dart';
-import 'package:matter/providers/chat_provider.dart' show stickerPacksProvider;
+import 'package:matter/providers/chat_provider.dart'
+    show stickerPacksProvider, messageCacheProvider;
+import 'package:matter/providers/chat_visual_settings_provider.dart';
 import 'package:matter/src/rust/api/matrix.dart' as rust;
 import 'package:matter/src/rust/api/matrix/unread.dart' as unread;
 import 'package:matter/src/rust/frb_generated.dart';
@@ -166,11 +169,11 @@ class _KeyboardTestRustApi implements RustLibApi {
   }
 }
 
-rust.ChatMessage _textMessage(String id) => rust.ChatMessage(
+rust.ChatMessage _textMessage(String id, {String? content}) => rust.ChatMessage(
   id: id,
   senderId: '@bob:example.org',
   senderName: 'Bob',
-  content: 'Hello $id',
+  content: content ?? 'Hello $id',
   mentionedUserIds: const [],
   mentionsRoom: false,
   timestamp: '1000',
@@ -198,6 +201,11 @@ _pumpChatDetail(
   tester.view.physicalSize = const Size(420, 820);
   tester.view.devicePixelRatio = 1.0;
 
+  const keyboardChannel = MethodChannel('moe.aks.matter/keyboard_insets');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    keyboardChannel,
+    (_) async => null,
+  );
   final textInputMethods = <String>[];
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     SystemChannels.textInput,
@@ -240,12 +248,20 @@ _pumpChatDetail(
       SystemChannels.textInput,
       null,
     );
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      keyboardChannel,
+      null,
+    );
     await tester.pumpWidget(const SizedBox());
     container.dispose();
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
   });
 
+  final theme = neuTestTheme(
+    dark: false,
+    material: material,
+  ).copyWith(platform: TargetPlatform.android);
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
@@ -259,10 +275,7 @@ _pumpChatDetail(
           return MediaQuery(
             data: data,
             child: MaterialApp(
-              theme: neuTestTheme(
-                dark: false,
-                material: material,
-              ).copyWith(platform: TargetPlatform.android),
+              theme: theme,
               home: const ChatDetailPage(
                 roomId: _roomId,
                 roomName: 'Test Room',
@@ -294,6 +307,23 @@ double _composerBottomOffset(WidgetTester tester) {
   return animatedPositioned.first.bottom ?? 0.0;
 }
 
+Future<void> _keyboardAnimation(
+  WidgetTester tester, {
+  required bool animating,
+  double? height,
+}) async {
+  final done = Completer<void>();
+  tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    'moe.aks.matter/keyboard_insets',
+    const StandardMethodCodec().encodeSuccessEnvelope({
+      'animating': animating,
+      'height': height,
+    }),
+    (_) => done.complete(),
+  );
+  await done.future;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final api = _KeyboardTestRustApi();
@@ -311,6 +341,142 @@ void main() {
   });
 
   for (final material in [false, true]) {
+    testWidgets(
+      'plain keyboard close reaches final timeline inset immediately ($material)',
+      (tester) async {
+        final host = await _pumpChatDetail(tester, api, material: material);
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.keyboard);
+        host.setKeyboardInset(300);
+        await tester.pumpAndSettle();
+        double timelineInset() => tester
+            .widget<CustomScrollView>(
+              find
+                  .descendant(
+                    of: find.byType(ChatDetailPage),
+                    matching: find.byType(CustomScrollView),
+                  )
+                  .first,
+            )
+            .slivers
+            .whereType<SliverPadding>()
+            .first
+            .padding
+            .resolve(TextDirection.ltr)
+            .bottom;
+        final openInset = timelineInset();
+        for (final inset in [200.0, 100.0, 50.0, 0.0]) {
+          host.setKeyboardInset(inset);
+          await tester.pump(const Duration(microseconds: 8333));
+        }
+        final atZero = timelineInset();
+        await tester.pumpAndSettle();
+        expect(
+          atZero,
+          closeTo(timelineInset(), 0.01),
+          reason: 'system IME completion must not start another 180ms timeline animation',
+        );
+        expect(openInset - timelineInset(), closeTo(300, 0.01));
+      },
+    );
+    testWidgets(
+      'keyboard handoff follows insets without a trailing animation ($material)',
+      (tester) async {
+        final host = await _pumpChatDetail(tester, api, material: material);
+        host.setKeyboardInset(300);
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.keyboard);
+        await tester.pumpAndSettle();
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.emoji);
+        await tester.pump();
+        final stableY = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+        for (final inset in [250.0, 200.0, 100.0, 50.0, 0.0]) {
+          host.setKeyboardInset(inset);
+          await tester.pump(const Duration(microseconds: 8333));
+          expect(
+            tester.getTopLeft(find.byType(ComposerTextField)).dy,
+            closeTo(stableY, 1),
+            reason:
+                'keyboard hide inset=$inset must not add a second animation',
+          );
+        }
+        await tester.pumpAndSettle();
+        tester
+            .state<MessageInputState>(find.byType(MessageInput))
+            .showKeyboard();
+        await tester.pump();
+        await _keyboardAnimation(tester, animating: true);
+        host.setKeyboardInset(100);
+        await tester.pump(const Duration(microseconds: 8333));
+        for (var frame = 0; frame < 4; frame++) {
+          await tester.pump(const Duration(microseconds: 8333));
+        }
+        expect(
+          tester.getTopLeft(find.byType(ComposerTextField)).dy,
+          closeTo(stableY, 1),
+          reason: 'a pause at an intermediate keyboard height is not animation completion',
+        );
+        await _keyboardAnimation(tester, animating: false, height: 180);
+        await tester.pump(const Duration(microseconds: 8333));
+        expect(
+          tester.getTopLeft(find.byType(ComposerTextField)).dy,
+          closeTo(stableY, 1),
+          reason: 'native completion must wait for matching Flutter insets',
+        );
+        host.setKeyboardInset(180);
+        await tester.pump(const Duration(microseconds: 8333));
+        for (var frame = 0; frame < 4; frame++) {
+          await tester.pump(const Duration(microseconds: 8333));
+        }
+        expect(
+          tester.widget<MessageInput>(find.byType(MessageInput)).pickerHeight,
+          0,
+          reason: 'short keyboard must not leave a 160ms picker tail',
+        );
+        expect(_composerBottomOffset(tester), 180);
+        expect(
+          tester.getTopLeft(find.byType(ComposerTextField)).dy,
+          closeTo(stableY + 120, 1),
+          reason:
+              'short keyboard completion must not animate the residual panel',
+        );
+        final keyboardY = tester.getTopLeft(find.byType(ComposerTextField)).dy;
+        for (final inset in [240.0, 300.0, 360.0]) {
+          host.setKeyboardInset(inset);
+          await tester.pump(const Duration(microseconds: 8333));
+          expect(
+            tester.getTopLeft(find.byType(ComposerTextField)).dy,
+            closeTo(keyboardY - (inset - 180), 1),
+          );
+        }
+        // A superseded post-frame focus request must not reopen the IME.
+        final input = tester.widget<MessageInput>(find.byType(MessageInput));
+        input.onPanelModeChanged(InputPanelMode.none);
+        await tester.pumpAndSettle();
+        input.onPanelModeChanged(InputPanelMode.keyboard);
+        await tester.pump();
+        input.onPanelModeChanged(InputPanelMode.emoji);
+        await tester.pump();
+        host.setKeyboardInset(0);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<MessageInput>(find.byType(MessageInput)).panelMode,
+          InputPanelMode.emoji,
+        );
+        final editable = tester.widget<EditableText>(
+          find.descendant(
+            of: find.byType(ComposerTextField),
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(editable.focusNode.hasFocus, isFalse);
+      },
+    );
+
     for (final mode in [InputPanelMode.attachment, InputPanelMode.emoji]) {
       testWidgets(
         'picker open and close keep intermediate animation frames ($material, $mode)',
@@ -348,6 +514,211 @@ void main() {
         },
       );
     }
+    testWidgets(
+      'keyboard inset ticks reuse visible message content (material=$material)',
+      (tester) async {
+        api.messages = List.generate(30, (index) => _textMessage('ime-$index'));
+        final host = await _pumpChatDetail(tester, api, material: material);
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.keyboard);
+        await tester.pumpAndSettle();
+        final rowsBefore = {
+          for (final row in tester.widgetList<MessageGroupWidget>(
+            find.byType(MessageGroupWidget),
+          ))
+            row.key: row,
+        };
+        final retainedElements = <Element>{
+          ...find.byType(MessageGroupWidget).evaluate(),
+          ...find.byType(TimelineTextBubble).evaluate(),
+        };
+        var retainedRows = 0;
+        var contentBuilds = 0;
+        final previousRebuild = debugOnRebuildDirtyWidget;
+        debugOnRebuildDirtyWidget = (element, builtOnce) {
+          previousRebuild?.call(element, builtOnce);
+          // builtOnce is only maintained when rebuild logging is enabled.
+          // Count existing content directly, excluding newly visible rows.
+          if (retainedElements.contains(element)) contentBuilds++;
+        };
+        addTearDown(() => debugOnRebuildDirtyWidget = previousRebuild);
+        for (final inset in [
+          24.0,
+          48.0,
+          72.0,
+          96.0,
+          120.0,
+          96.0,
+          72.0,
+          48.0,
+          24.0,
+        ]) {
+          host.setKeyboardInset(inset);
+          await tester.pump(const Duration(microseconds: 8333));
+          expect(
+            MediaQuery.viewInsetsOf(tester.element(find.byType(MessageInput)))
+                .bottom,
+            inset,
+          );
+          for (final row in tester.widgetList<MessageGroupWidget>(
+            find.byType(MessageGroupWidget),
+          )) {
+            if (rowsBefore.containsKey(row.key)) {
+              retainedRows++;
+              expect(
+                identical(row, rowsBefore[row.key]),
+                isTrue,
+                reason: 'keyboard geometry must not recreate message content',
+              );
+            }
+          }
+        }
+        expect(retainedRows, greaterThan(0));
+        expect(contentBuilds, 0);
+        debugOnRebuildDirtyWidget = previousRebuild;
+        host.container.read(messageCacheProvider(_roomId).notifier).value = [
+          for (final message in api.messages)
+            _textMessage(message.id, content: 'Updated message'),
+        ];
+        await tester.pump();
+        final updatedRows = tester
+            .widgetList<MessageGroupWidget>(find.byType(MessageGroupWidget))
+            .toList();
+        expect(
+          updatedRows.any(
+            (row) => row.group.messages.any(
+              (message) => message.content == 'Updated message',
+            ),
+          ),
+          isTrue,
+          reason: 'row reuse must not hide message updates',
+        );
+        await host.container
+            .read(chatVisualSettingsProvider.notifier)
+            .setStickyAvatarsEnabled(false);
+        await tester.pump();
+        expect(
+          tester
+              .widgetList<MessageGroupWidget>(find.byType(MessageGroupWidget))
+              .every((row) => !row.showAvatar),
+          isTrue,
+          reason: 'presentation changes must invalidate retained row content',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+    testWidgets(
+      'plain IME motion reuses composer content (material=$material)',
+      (tester) async {
+        final host = await _pumpChatDetail(tester, api, material: material);
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.keyboard);
+        host.setKeyboardInset(50);
+        await tester.pumpAndSettle();
+        final input = tester.widget<MessageInput>(find.byType(MessageInput));
+        var inputBuilds = 0;
+        final previous = debugOnRebuildDirtyWidget;
+        debugOnRebuildDirtyWidget = (element, builtOnce) {
+          previous?.call(element, builtOnce);
+          if (element.widget is MessageInput) inputBuilds++;
+        };
+        addTearDown(() => debugOnRebuildDirtyWidget = previous);
+        for (final inset in [100.0, 200.0, 300.0, 200.0, 100.0, 50.0]) {
+          host.setKeyboardInset(inset);
+          await tester.pump(const Duration(microseconds: 8333));
+          expect(
+            identical(
+              tester.widget<MessageInput>(find.byType(MessageInput)),
+              input,
+            ),
+            isTrue,
+          );
+          expect(_composerBottomOffset(tester), inset);
+        }
+        expect(inputBuilds, 0);
+        debugOnRebuildDirtyWidget = previous;
+        await tester.enterText(
+          find.byType(EditableText).first,
+          'still editable',
+        );
+        await tester.pump();
+        expect(find.text('still editable'), findsOneWidget);
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.emoji);
+        await tester.pump();
+        expect(
+          tester
+              .widget<ComposerPickerPanel>(find.byType(ComposerPickerPanel))
+              .height,
+          300,
+          reason:
+              'opening the picker must use the latest remembered IME height',
+        );
+      },
+    );
+    testWidgets(
+      'keyboard inset ticks reuse sticker panel (material=$material)',
+      (tester) async {
+        final host = await _pumpChatDetail(tester, api, material: material);
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.emoji);
+        await tester.pumpAndSettle();
+        tester
+            .widget<ComposerPickerPanel>(find.byType(ComposerPickerPanel))
+            .onTabChanged(ComposerPickerTab.sticker);
+        await tester.pumpAndSettle();
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.keyboard);
+        await tester.pump();
+        final panel = tester.widget<ComposerPickerPanel>(
+          find.byType(ComposerPickerPanel),
+        );
+        var panelBuilds = 0;
+        final previousRebuild = debugOnRebuildDirtyWidget;
+        debugOnRebuildDirtyWidget = (element, builtOnce) {
+          previousRebuild?.call(element, builtOnce);
+          if (element.widget is ComposerPickerPanel ||
+              element.widget is StickerPackPanel) {
+            panelBuilds++;
+          }
+        };
+        addTearDown(() => debugOnRebuildDirtyWidget = previousRebuild);
+        for (final inset in [
+          24.0,
+          48.0,
+          72.0,
+          96.0,
+          120.0,
+          96.0,
+          72.0,
+          48.0,
+          24.0,
+        ]) {
+          host.setKeyboardInset(inset);
+          await tester.pump(const Duration(microseconds: 8333));
+          expect(
+            identical(
+              tester.widget<ComposerPickerPanel>(
+                find.byType(ComposerPickerPanel),
+              ),
+              panel,
+            ),
+            isTrue,
+            reason: 'keyboard motion must not recreate the sticker panel',
+          );
+        }
+        expect(panelBuilds, 0);
+        debugOnRebuildDirtyWidget = previousRebuild;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
     for (final mode in [InputPanelMode.attachment, InputPanelMode.emoji]) {
       testWidgets(
         'picker height ticks reuse chat and panel widgets (material=$material, mode=$mode)',

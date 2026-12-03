@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart'
+    show listEquals, mapEquals, setEquals, defaultTargetPlatform;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -70,6 +71,10 @@ import 'material_unread_pill.dart';
 import 'action_failure_message.dart';
 
 export '../../widgets/chat_route_scope.dart' show chatRouteObserver;
+
+final _keyboardInsetsEvents = const EventChannel(
+  'moe.aks.matter/keyboard_insets',
+).receiveBroadcastStream();
 
 class ChatDetailPage extends ConsumerStatefulWidget {
   final String roomId;
@@ -260,13 +265,18 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   double _typingChromeHeight = 0;
   double _panelBaselineHeight = 0;
   double _transitionPickerBaselineHeight = 0;
-  double _lastTransitionKeyboardHeight = 0;
+  bool _keyboardHandoffActive = false;
+  int _keyboardHandoffGeneration = 0;
+  bool _keyboardHandoffCheckScheduled = false;
+  StreamSubscription<dynamic>? _keyboardInsetsSubscription;
+  bool _nativeKeyboardInsets = false;
+  bool _keyboardAnimating = false;
+  double? _settledKeyboardPixels;
   final _pickerExtent = ValueNotifier((height: 0.0, resizing: false));
   final _timelineBottomInset = ValueNotifier(0.0);
   double get _expandedPickerHeight => _pickerExtent.value.height;
   bool get _isPickerResizing => _pickerExtent.value.resizing;
   Timer? _pickerResizeTimer;
-  Timer? _keyboardTransitionSettleTimer;
   Timer? _sentNoticeTimer;
   Timer? _forwardNoticeTimer;
   bool _showLatestMessageControl = false;
@@ -276,6 +286,13 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   final Set<String> _lateralInsertionAnimationIds = {};
   int _messageJumpGeneration = 0;
   final _jumpHighlight = ValueNotifier<String?>(null);
+  Map<String, Contact> _rowMembers = const {};
+  Map<String, String?> _rowAvatars = const {};
+  Set<String> _rowInsertionIds = const {};
+  Set<String> _rowLateralInsertionIds = const {};
+  Map<String, Uint8List> _rowLocalPreviews = const {};
+  (String, bool, bool)? _rowPresentation;
+  int _rowContentRevision = 0;
   int _pinnedStackVisibleCount = 0;
 
   /// Measured height of the floating top bar (SafeArea + panel included).
@@ -325,7 +342,10 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   final Map<String, int> _remoteToLocalSortTimestamp = {};
   bool _keepPickerDuringKeyboardOpen = false;
   bool _keyboardWasVisible = false;
+  double _lastKeyboardHeight = 0;
   bool _attachmentInputFocused = false;
+  Object? _composerConfiguration;
+  MessageInput? _composerContent;
 
   static const double _olderLoadTriggerMinDistance = 1200.0;
   static const double _olderLoadTriggerViewportMultiplier = 2.0;
@@ -374,19 +394,17 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
         : ComposerPickerPanel.baseHeight;
     final transitionToKeyboard =
         hasSoftKeyboard && pickerIsOpen && mode == InputPanelMode.keyboard;
-    if (!transitionToKeyboard) {
-      _keyboardTransitionSettleTimer?.cancel();
-      _keyboardTransitionSettleTimer = null;
-      _lastTransitionKeyboardHeight = 0;
-    }
+    _keyboardHandoffGeneration++;
+    _keyboardHandoffCheckScheduled = false;
+    _keyboardHandoffActive =
+        hasSoftKeyboard &&
+        (transitionToKeyboard ||
+            (opensPicker && MediaQuery.viewInsetsOf(context).bottom > 0));
     setState(() {
       _keepPickerDuringKeyboardOpen = transitionToKeyboard;
       _transitionPickerBaselineHeight = transitionToKeyboard
           ? currentBaseHeight
           : 0;
-      if (transitionToKeyboard) {
-        _lastTransitionKeyboardHeight = 0;
-      }
       if (mode == InputPanelMode.none) {
         _keepPickerDuringKeyboardOpen = false;
         _transitionPickerBaselineHeight = 0;
@@ -401,6 +419,61 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     });
   }
 
+  void _scheduleKeyboardHandoffCheck() {
+    if (!_keyboardHandoffActive || _keyboardHandoffCheckScheduled) return;
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (_keepPickerDuringKeyboardOpen ? inset <= 0 : inset > 0) return;
+    if (_nativeKeyboardInsets) {
+      final target = _settledKeyboardPixels;
+      if (_keyboardAnimating ||
+          target == null ||
+          (inset * View.of(context).devicePixelRatio - target).abs() > 1) {
+        return;
+      }
+    } else if (_keepPickerDuringKeyboardOpen &&
+        inset < _transitionPickerBaselineHeight - 1) {
+      // Without native completion, retain the baseline rather than guessing
+      // that a pause at an intermediate height means the IME has finished.
+      return;
+    }
+    _keyboardHandoffCheckScheduled = true;
+    final generation = _keyboardHandoffGeneration;
+    var stableFrames = 0;
+    var lastInset = inset;
+    void check(Duration _) {
+      if (!mounted || generation != _keyboardHandoffGeneration) return;
+      final current = MediaQuery.viewInsetsOf(context).bottom;
+      final target = _settledKeyboardPixels;
+      if ((_nativeKeyboardInsets &&
+              (_keyboardAnimating ||
+                  target == null ||
+                  (current * View.of(context).devicePixelRatio - target).abs() >
+                      1)) ||
+          (_keepPickerDuringKeyboardOpen ? current <= 0 : current > 0)) {
+        _keyboardHandoffCheckScheduled = false;
+        return;
+      }
+      stableFrames = (current - lastInset).abs() < 0.5 ? stableFrames + 1 : 0;
+      lastInset = current;
+      // Observe settled geometry without adding a fixed-duration tail.
+      if (stableFrames >= 2) {
+        setState(() {
+          if (current > _panelBaselineHeight) _panelBaselineHeight = current;
+          _keepPickerDuringKeyboardOpen = false;
+          _transitionPickerBaselineHeight = 0;
+          _keyboardHandoffActive = false;
+          _keyboardHandoffCheckScheduled = false;
+        });
+        return;
+      }
+      WidgetsBinding.instance.addPostFrameCallback(check);
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback(check);
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   void _requestReplyKeyboard() {
     _keyboardWasVisible = false;
     _setInputPanelMode(InputPanelMode.keyboard);
@@ -411,6 +484,21 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   void initState() {
     super.initState();
     widget.onRegisterRoomDetailsHandler?.call(_handleRoomDetailsChanged);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _keyboardInsetsSubscription = _keyboardInsetsEvents.listen(
+        (dynamic event) {
+          if (!mounted || event is! Map) return;
+          setState(() {
+            _nativeKeyboardInsets = true;
+            _keyboardAnimating = event['animating'] == true;
+            _settledKeyboardPixels = (event['height'] as num?)?.toDouble();
+          });
+        },
+        onError: (Object error) {
+          if (mounted) setState(() => _nativeKeyboardInsets = false);
+        },
+      );
+    }
     WidgetsBinding.instance.addObserver(this);
     _roomName = widget.roomName;
     _avatarUrl = widget.avatarUrl;
@@ -664,6 +752,11 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     if (_currentRoomIdNotifier.value != widget.roomId) return;
     _clearActiveRoomProviders();
     _viewSuspended = true;
+    _keyboardHandoffGeneration++;
+    _keyboardHandoffActive = false;
+    _keyboardHandoffCheckScheduled = false;
+    _keepPickerDuringKeyboardOpen = false;
+    _transitionPickerBaselineHeight = 0;
     _cancelUnreadScan();
     _messageJumpGeneration++;
     _isJumpingToMessage = false;
@@ -1458,7 +1551,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     _pickerResizeTimer?.cancel();
     _pickerExtent.dispose();
     _timelineBottomInset.dispose();
-    _keyboardTransitionSettleTimer?.cancel();
+    _keyboardInsetsSubscription?.cancel();
     _sentNoticeTimer?.cancel();
     _forwardNoticeTimer?.cancel();
     _jumpHighlight.dispose();
@@ -3058,7 +3151,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   }
 
   int? _findTimelineEntryIndex(Key key) {
-    return _timelineEntryIndexByKey[key];
+    return _timelineEntryIndexByKey[key is ValueKey<Key> ? key.value : key];
   }
 
   /// Keeps [_localImagePreviews] in step with the optimistic image rows. The
@@ -3205,6 +3298,10 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     );
     _syncLocalImagePreviews(localOutgoingMessages);
     final keyboardHeight = MediaQuery.viewInsetsOf(context).bottom;
+    // The final zero-inset tick is still part of the system IME animation.
+    // Do not turn it into a new application-side height animation.
+    final keyboardHeightChanged = keyboardHeight != _lastKeyboardHeight;
+    _lastKeyboardHeight = keyboardHeight;
     if (keyboardHeight > 0 &&
         !_keepPickerDuringKeyboardOpen &&
         keyboardHeight > _panelBaselineHeight) {
@@ -3309,6 +3406,63 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
             pickerFullHeight - keyboardHeight,
           )
         : 0.0;
+    final animatePickerHeight =
+        !keyboardVisible &&
+        !keyboardHeightChanged &&
+        !_keyboardHandoffActive &&
+        !_isPickerResizing;
+    final composerConfiguration = (
+      widget.roomId,
+      totalMembers,
+      _inputPanelMode,
+      keepsStablePicker
+          ? (
+              pickerHeight,
+              pickerFullHeight,
+              pickerBaseHeight,
+              pickerMaxHeight,
+              animatePickerHeight,
+            )
+          : null,
+    );
+    // Position and remembered heights of a closed picker do not affect editing.
+    // Opening a picker refreshes all its metrics; provider, focus and inherited
+    // theme updates still reach the retained MessageInput.
+    if (_composerConfiguration != composerConfiguration) {
+      _composerConfiguration = composerConfiguration;
+      _composerContent = MessageInput(
+        key: _messageInputKey,
+        roomId: widget.roomId,
+        totalMembers: totalMembers,
+        panelMode: _inputPanelMode,
+        pickerHeight: pickerHeight,
+        pickerExtent: _pickerExtent,
+        pickerFullHeight: pickerFullHeight,
+        pickerBaseHeight: pickerBaseHeight,
+        pickerMaxHeight: pickerMaxHeight,
+        animatePickerHeight: animatePickerHeight,
+        onPanelModeChanged: _setInputPanelMode,
+        onAttachmentInputFocusChanged: (focused) {
+          if (!mounted || _attachmentInputFocused == focused) {
+            return;
+          }
+          setState(() => _attachmentInputFocused = focused);
+        },
+        onPickerHeightChanged: (height) =>
+            _handlePickerHeightChanged(height, pickerBaseHeight),
+        onChromeHeightChanged: (height) {
+          if (!mounted) return;
+          if (_composerChromeHeight != null &&
+              (_composerChromeHeight! - height).abs() < 0.5) {
+            return;
+          }
+          setState(() => _composerChromeHeight = height);
+        },
+        resolveSendPresentation: _resolveSendPresentation,
+        onMessageQueued: _handleMessageQueued,
+        onMessageSent: _handleMessageSent,
+      );
+    }
     final bottomOffset =
         (_inputPanelMode == InputPanelMode.keyboard || keepsStablePicker)
         ? keyboardHeight
@@ -3341,42 +3495,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     // layer as well, so messages scroll under it the same way instead of
     // being clipped at its bottom edge.
 
-    if (_keepPickerDuringKeyboardOpen) {
-      if (keyboardHeight >= pickerFullHeight - 1) {
-        _keyboardTransitionSettleTimer?.cancel();
-        _keyboardTransitionSettleTimer = null;
-        _lastTransitionKeyboardHeight = 0;
-        if (keyboardHeight > _panelBaselineHeight) {
-          _panelBaselineHeight = keyboardHeight;
-        }
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_keepPickerDuringKeyboardOpen) return;
-          setState(() {
-            _keepPickerDuringKeyboardOpen = false;
-            _transitionPickerBaselineHeight = 0;
-          });
-        });
-      } else if (keyboardVisible &&
-          (_lastTransitionKeyboardHeight - keyboardHeight).abs() >= 0.5) {
-        _lastTransitionKeyboardHeight = keyboardHeight;
-        _keyboardTransitionSettleTimer?.cancel();
-        _keyboardTransitionSettleTimer = Timer(
-          const Duration(milliseconds: 160),
-          () {
-            if (!mounted || !_keepPickerDuringKeyboardOpen) return;
-            setState(() {
-              final settled = MediaQuery.viewInsetsOf(context).bottom;
-              if (settled > _panelBaselineHeight) {
-                _panelBaselineHeight = settled;
-              }
-              _keepPickerDuringKeyboardOpen = false;
-              _transitionPickerBaselineHeight = 0;
-              _lastTransitionKeyboardHeight = 0;
-            });
-          },
-        );
-      }
-    }
+    _scheduleKeyboardHandoffCheck();
 
     // Live unread state (override-aware, matching the room list), not the
     // push-time snapshot: the snapshot would stay stale (e.g. "3 条未读消息")
@@ -3541,18 +3660,50 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                           in membersAsync.asData?.value ?? const <Contact>[])
                         member.id: member,
                     };
-                    final rows = <int, Widget>{};
-                    Widget rowAt(int index) => rows.putIfAbsent(
-                      index,
-                      () => _buildTimelineEntry(
-                        timelineEntries[index],
-                        avatarMap,
-                        membersById,
-                        messageIndex,
-                        _timelineBottomInset.value,
-                        _plusOneIds,
-                      ),
+                    // Keyboard geometry is not a message-content input. Snapshot
+                    // mutable send state so real changes still invalidate rows.
+                    final rowPresentation = (
+                      widget.roomId,
+                      widget.isDm,
+                      visualSettings.stickyAvatarsEnabled,
                     );
+                    if (_rowPresentation != rowPresentation ||
+                        !mapEquals(_rowMembers, membersById) ||
+                        !mapEquals(_rowAvatars, avatarMap) ||
+                        !setEquals(_rowInsertionIds, _insertionAnimationIds) ||
+                        !setEquals(
+                          _rowLateralInsertionIds,
+                          _lateralInsertionAnimationIds,
+                        ) ||
+                        !mapEquals(_rowLocalPreviews, _localImagePreviews)) {
+                      _rowPresentation = rowPresentation;
+                      _rowMembers = Map.of(membersById);
+                      _rowAvatars = Map.of(avatarMap);
+                      _rowInsertionIds = Set.of(_insertionAnimationIds);
+                      _rowLateralInsertionIds = Set.of(
+                        _lateralInsertionAnimationIds,
+                      );
+                      _rowLocalPreviews = Map.of(_localImagePreviews);
+                      _rowContentRevision++;
+                    }
+                    // Avatar and send-flight geometry follows the live inset scope.
+                    Widget rowAt(int index) {
+                      final entry = timelineEntries[index];
+                      return _TimelineRowContent(
+                        key: ValueKey(entry.itemKey),
+                        entry: entry,
+                        revision: _rowContentRevision,
+                        builder: () => _buildTimelineEntry(
+                          entry,
+                          _rowAvatars,
+                          _rowMembers,
+                          messageIndex,
+                          0,
+                          _plusOneIds,
+                        ),
+                      );
+                    }
+
                     final timeline = MaxContentWidth(
                       maxWidth: context.isMaterial ? 720 : double.infinity,
                       usePaneSize: context.isMaterial,
@@ -3564,7 +3715,11 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                             tween: Tween<double>(
                               end: messageBottomPaddingFor(extent.height),
                             ),
-                            duration: !keyboardVisible && !extent.resizing
+                            duration:
+                                !keyboardVisible &&
+                                    !keyboardHeightChanged &&
+                                    !_keyboardHandoffActive &&
+                                    !extent.resizing
                                 ? const Duration(milliseconds: 180)
                                 : Duration.zero,
                             curve: Curves.easeOutCubic,
@@ -3849,7 +4004,11 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                 builder: (context, extent, child) => AnimatedPositioned(
                   right: 16,
                   bottom: messageBottomPaddingFor(extent.height) + 12,
-                  duration: !keyboardVisible && !extent.resizing
+                  duration:
+                      !keyboardVisible &&
+                          !keyboardHeightChanged &&
+                          !_keyboardHandoffActive &&
+                          !extent.resizing
                       ? const Duration(milliseconds: 180)
                       : Duration.zero,
                   curve: Curves.easeOutCubic,
@@ -3947,42 +4106,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                     // re-activates the page.
                     if (_subscriptionsAccount == null ||
                         activeUserId == _subscriptionsAccount)
-                      MessageInput(
-                        key: _messageInputKey,
-                        roomId: widget.roomId,
-                        totalMembers: totalMembers,
-                        panelMode: _inputPanelMode,
-                        pickerHeight: pickerHeight,
-                        pickerExtent: _pickerExtent,
-                        pickerFullHeight: pickerFullHeight,
-                        pickerBaseHeight: pickerBaseHeight,
-                        pickerMaxHeight: pickerMaxHeight,
-                        animatePickerHeight:
-                            !keyboardVisible && !_isPickerResizing,
-                        onPanelModeChanged: _setInputPanelMode,
-                        onAttachmentInputFocusChanged: (focused) {
-                          if (!mounted || _attachmentInputFocused == focused) {
-                            return;
-                          }
-                          setState(() => _attachmentInputFocused = focused);
-                        },
-                        onPickerHeightChanged: (height) =>
-                            _handlePickerHeightChanged(
-                              height,
-                              pickerBaseHeight,
-                            ),
-                        onChromeHeightChanged: (height) {
-                          if (!mounted) return;
-                          if (_composerChromeHeight != null &&
-                              (_composerChromeHeight! - height).abs() < 0.5) {
-                            return;
-                          }
-                          setState(() => _composerChromeHeight = height);
-                        },
-                        resolveSendPresentation: _resolveSendPresentation,
-                        onMessageQueued: _handleMessageQueued,
-                        onMessageSent: _handleMessageSent,
-                      ),
+                      _composerContent!,
                   ],
                 ),
               ),
@@ -4493,6 +4617,39 @@ class _TimelineEntrance extends StatelessWidget {
       child: Builder(builder: builder),
     );
   }
+}
+
+/// Cache only mounted rows; sliver eviction still releases message widgets.
+class _TimelineRowContent extends StatefulWidget {
+  const _TimelineRowContent({
+    super.key,
+    required this.entry,
+    required this.revision,
+    required this.builder,
+  });
+
+  final _TimelineEntry entry;
+  final int revision;
+  final Widget Function() builder;
+
+  @override
+  State<_TimelineRowContent> createState() => _TimelineRowContentState();
+}
+
+class _TimelineRowContentState extends State<_TimelineRowContent> {
+  Widget? _content;
+
+  @override
+  void didUpdateWidget(covariant _TimelineRowContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.entry != widget.entry ||
+        oldWidget.revision != widget.revision) {
+      _content = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _content ??= widget.builder();
 }
 
 class _TimelineEntry {

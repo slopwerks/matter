@@ -105,11 +105,14 @@ class MessageInputState extends ConsumerState<MessageInput> {
   late final ComposerTypingController _typingController;
   ComposerPickerTab _pickerTab = ComposerPickerTab.emoji;
   int _pickerInstance = 0;
+  (String, int, double, double, ComposerPickerTab)? _pickerContentConfig;
+  Widget? _pickerContent;
   final _desktopPicker = MenuController();
   bool _desktopPickerOpen = false;
   InputPanelMode _lastPickerPanelMode = InputPanelMode.emoji;
   double _renderedPickerHeight = 0;
   bool _attachmentInputFocused = false;
+  int _keyboardRequestGeneration = 0;
 
   @override
   void initState() {
@@ -147,14 +150,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
       composerOpen: () => _tools.composerOpen,
       shouldRestoreKeyboard: () =>
           widget.panelMode == InputPanelMode.keyboard || _focusNode.hasFocus,
-      showKeyboard: () {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          widget.onPanelModeChanged(InputPanelMode.keyboard);
-          _focusNode.requestFocus();
-          SystemChannels.textInput.invokeMethod<void>('TextInput.show');
-        });
-      },
+      showKeyboard: showKeyboard,
       stopTyping: _stopTyping,
       onChanged: () => setState(() {}),
       resolveSendPresentation: () => widget.resolveSendPresentation(),
@@ -234,16 +230,20 @@ class MessageInputState extends ConsumerState<MessageInput> {
       }
     }
     if (oldWidget.panelMode != widget.panelMode &&
-        widget.panelMode == InputPanelMode.none) {
-      _unfocusOwnedInputs();
-      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+        widget.panelMode != InputPanelMode.keyboard) {
+      _hideKeyboard();
     } else if (oldWidget.panelMode != widget.panelMode &&
         widget.panelMode == InputPanelMode.keyboard &&
         !_focusNode.hasFocus) {
+      final generation = ++_keyboardRequestGeneration;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _focusNode.requestFocus();
-        SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+        if (!mounted ||
+            generation != _keyboardRequestGeneration ||
+            widget.panelMode != InputPanelMode.keyboard ||
+            _focusNode.hasFocus) {
+          return;
+        }
+        _focusKeyboard();
       });
     }
   }
@@ -454,22 +454,58 @@ class MessageInputState extends ConsumerState<MessageInput> {
       _pickerInstance++;
     }
     setState(() => _pickerTab = nextTab);
-    _unfocusOwnedInputs();
-    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      widget.onPanelModeChanged(InputPanelMode.emoji);
-    });
+    _keyboardRequestGeneration++;
+    widget.onPanelModeChanged(InputPanelMode.emoji);
+  }
+
+  Widget _buildPickerContent() {
+    final config = (
+      widget.roomId,
+      _pickerInstance,
+      widget.pickerBaseHeight,
+      widget.pickerMaxHeight,
+      _pickerTab,
+    );
+    if (config != _pickerContentConfig) {
+      _pickerContentConfig = config;
+      _pickerContent = ComposerPickerPanel(
+        key: ValueKey('composer_picker_${widget.roomId}_$_pickerInstance'),
+        height: widget.pickerBaseHeight,
+        maxHeight: widget.pickerMaxHeight,
+        roomId: widget.roomId,
+        tab: _pickerTab,
+        onTabChanged: (tab) => setState(() => _pickerTab = tab),
+        onEmojiSelected: _insertEmoji,
+        onStickerSelected: (sticker, sourceRect) {
+          _sender.sendSticker(sticker, sourceRect);
+        },
+        // Read the current host callback even when the panel child is reused.
+        onHeightChanged: (height) => widget.onPickerHeightChanged(height),
+      );
+    }
+    return _pickerContent!;
   }
 
   void showKeyboard() {
     if (_desktopPicker.isOpen) _desktopPicker.close();
     widget.onPanelModeChanged(InputPanelMode.keyboard);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _focusNode.requestFocus();
+    _focusKeyboard();
+  }
+
+  void _focusKeyboard() {
+    _keyboardRequestGeneration++;
+    if (_focusNode.hasFocus) {
       SystemChannels.textInput.invokeMethod<void>('TextInput.show');
-    });
+    } else {
+      // EditableText opens its input connection when focus is applied.
+      _focusNode.requestFocus();
+    }
+  }
+
+  void _hideKeyboard() {
+    _keyboardRequestGeneration++;
+    _unfocusOwnedInputs();
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
   }
 
   void insertMention(String userId) {
@@ -614,18 +650,12 @@ class MessageInputState extends ConsumerState<MessageInput> {
 
   void _toggleAttachmentPanel() {
     if (widget.panelMode == InputPanelMode.attachment) {
-      _unfocusOwnedInputs();
-      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
       widget.onPanelModeChanged(InputPanelMode.none);
       return;
     }
 
-    _unfocusOwnedInputs();
-    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      widget.onPanelModeChanged(InputPanelMode.attachment);
-    });
+    _keyboardRequestGeneration++;
+    widget.onPanelModeChanged(InputPanelMode.attachment);
   }
 
   void _insertEmoji(String emoji) {
@@ -880,22 +910,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
                                 widget.panelMode != InputPanelMode.attachment
                         ? const SizedBox.shrink()
                         : switch (visiblePickerMode) {
-                            InputPanelMode.emoji => ComposerPickerPanel(
-                              key: ValueKey(
-                                'composer_picker_${widget.roomId}_$_pickerInstance',
-                              ),
-                              height: widget.pickerBaseHeight,
-                              maxHeight: widget.pickerMaxHeight,
-                              roomId: widget.roomId,
-                              tab: _pickerTab,
-                              onTabChanged: (tab) =>
-                                  setState(() => _pickerTab = tab),
-                              onEmojiSelected: _insertEmoji,
-                              onStickerSelected: (sticker, sourceRect) {
-                                _sender.sendSticker(sticker, sourceRect);
-                              },
-                              onHeightChanged: widget.onPickerHeightChanged,
-                            ),
+                            InputPanelMode.emoji => _buildPickerContent(),
                             InputPanelMode.attachment => Focus(
                               canRequestFocus: false,
                               skipTraversal: true,
