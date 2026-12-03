@@ -34,7 +34,7 @@ mkdir -p $APPDIR_ROOT/opt/matter
 mkdir -p $APPDIR_ROOT/usr/{bin,share/{applications,metainfo}}
 cp linux/assets/matter.png $APPDIR_ROOT/moe.aks.matter.png
 # TODO: Figure out how to include the intermediate dependencies
-cp -a build/linux/x64/release/bundle/* $APPDIR_ROOT/opt/matter
+cp -a $BUNDLE_DIR/* $APPDIR_ROOT/opt/matter
 # build/ folder seems to have all .so files at 644.
 # Doesn't really break things, but causes a warning when running ldd.
 chmod +x $APPDIR_ROOT/opt/matter/lib/*.so
@@ -45,7 +45,7 @@ cp linux/assets/moe.aks.matter.metainfo.xml $APPDIR_ROOT/usr/share/metainfo/moe.
 
 ln -s usr/bin/matter $APPDIR_ROOT/AppRun
 ln -s usr/share/applications/moe.aks.matter.desktop $APPDIR_ROOT/moe.aks.matter.desktop
-ln -s matter.png $APPDIR_ROOT/.DirIcon
+ln -s moe.aks.matter.png $APPDIR_ROOT/.DirIcon
 ln -s ../../opt/matter/matter $APPDIR_ROOT/usr/bin/matter
 
 # Only prompt for now
