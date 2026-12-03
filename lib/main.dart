@@ -28,6 +28,7 @@ import 'pages/chat/chat_detail_page.dart';
 import 'providers/app_font_provider.dart';
 import 'providers/auth_provider.dart';
 import 'providers/chat_provider.dart';
+import 'providers/composer_draft_store.dart';
 import 'providers/chat_visual_settings_provider.dart';
 import 'providers/material_color_provider.dart';
 import 'providers/mutable_state.dart';
@@ -86,6 +87,14 @@ Future<void> main() async {
     _logDartError('startup', 'Bootstrap check failed: $e');
   }
   final credentialStoreFailure = startupSessionCredentialStoreFailure;
+  try {
+    await composerDraftStore.initialize();
+  } catch (error) {
+    _logDartError(
+      'startup',
+      'Composer draft restoration failed: ${error.runtimeType}',
+    );
+  }
 
   final startupDark =
       ui.PlatformDispatcher.instance.platformBrightness == Brightness.dark;
@@ -118,6 +127,7 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: [
+        composerDraftStoreProvider.overrideWithValue(composerDraftStore),
         if (!hasSessions)
           sessionReadyProvider.overrideWith(() => MutableState(true)),
         if (credentialStoreFailure != null)
@@ -205,6 +215,9 @@ class _AppRootState extends ConsumerState<_AppRoot>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      unawaited(ref.read(composerDraftStoreProvider).flush());
+    }
     if (state == AppLifecycleState.resumed &&
         ref.read(appThemeStyleProvider).isMaterial &&
         ref.read(materialColorSettingsProvider).followSystem) {

@@ -43,9 +43,15 @@ Future<bool> sendDraftText(
       ? replyToOverride
       : ref.read(replyingToProvider(draftKey));
   final replyState = ref.read(replyingToProvider(draftKey).notifier);
-  final draftState = ref.read(messageDraftProvider(draftKey).notifier);
-  final editingState = ref.read(editingMessageProvider(draftKey).notifier);
-  final editDraftState = ref.read(editingDraftProvider(draftKey).notifier);
+  final draftState = captureComposerState(
+    ref.read(messageDraftProvider(draftKey).notifier),
+  );
+  final editingState = captureComposerState(
+    ref.read(editingMessageProvider(draftKey).notifier),
+  );
+  final editDraftState = captureComposerState(
+    ref.read(editingDraftProvider(draftKey).notifier),
+  );
   final editingSendState = ref.read(
     editingSendInFlightProvider(draftKey).notifier,
   );

@@ -364,8 +364,12 @@ class ComposerToolsController {
     final container = ProviderScope.containerOf(context(), listen: false);
     final navigator = Navigator.of(context(), rootNavigator: true);
     final editing = ref.read(editingMessageProvider(draftKey));
-    final draftState = ref.read(messageDraftProvider(draftKey).notifier);
-    final editDraftState = ref.read(editingDraftProvider(draftKey).notifier);
+    final draftState = captureComposerState(
+      ref.read(messageDraftProvider(draftKey).notifier),
+    );
+    final editDraftState = captureComposerState(
+      ref.read(editingDraftProvider(draftKey).notifier),
+    );
     final detachedTyping = DetachedComposerTyping(
       container: container,
       roomId: roomId,
@@ -396,18 +400,21 @@ class ComposerToolsController {
         fullscreenDialog: true,
         builder: (_) => MarkdownComposerPage(
           initialText: textController.text,
-          onSend: (text, composerRef) => isMounted()
-              ? sendText(text, onDetachedError: showSendError)
-              : sendDraftText(
-                  composerRef,
-                  roomId: roomId,
-                  draftKey: draftKey,
-                  rawText: text,
-                  totalMembers: members,
-                  composerHoldsDraft: true,
-                  refreshContainer: container,
-                  onError: showSendError,
-                ),
+          onSend: (text, composerRef) {
+            if (!draftState.mounted) return Future.value(false);
+            return isMounted()
+                ? sendText(text, onDetachedError: showSendError)
+                : sendDraftText(
+                    composerRef,
+                    roomId: roomId,
+                    draftKey: draftKey,
+                    rawText: text,
+                    totalMembers: members,
+                    composerHoldsDraft: true,
+                    refreshContainer: container,
+                    onError: showSendError,
+                  );
+          },
           onTyping: (typing) {
             if (isMounted()) {
               onTyping(typing);

@@ -1,0 +1,176 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+final composerDraftStore = ComposerDraftStore();
+
+final composerDraftStoreProvider = Provider((ref) {
+  final store = ComposerDraftStore();
+  ref.onDispose(store.dispose);
+  return store;
+});
+
+class ComposerDraftStore {
+  ComposerDraftStore({FlutterSecureStorage? storage})
+    : _storage = storage ?? _defaultStorage;
+
+  static const _prefix = 'composer_draft_v1:';
+  static final _defaultStorage = defaultTargetPlatform == TargetPlatform.macOS
+      ? FlutterSecureStorage(
+          mOptions: MacOsOptions(
+            accessibility: KeychainAccessibility.first_unlock_this_device,
+            usesDataProtectionKeychain: false,
+          ),
+        )
+      : defaultTargetPlatform == TargetPlatform.android
+      ? const FlutterSecureStorage(
+          aOptions: AndroidOptions(resetOnError: false),
+        )
+      : const FlutterSecureStorage();
+
+  final FlutterSecureStorage _storage;
+  final _entries = <String, Map<String, dynamic>>{};
+  final _pending = <String, int>{};
+  final _removedUsers = <String>{};
+  final _generations = <String, int>{};
+  int _revision = 0;
+  Future<void>? _writing;
+  Timer? _writeTimer;
+
+  String _userPrefix(String userId) =>
+      '$_prefix${Uri.encodeComponent(userId)}:';
+
+  String _key(String userId, String roomId) =>
+      '${_userPrefix(userId)}${Uri.encodeComponent(roomId)}';
+
+  Future<void> initialize() async {
+    final values = await _storage.readAll();
+    _entries.clear();
+    for (final entry in values.entries) {
+      if (!entry.key.startsWith(_prefix)) continue;
+      try {
+        final value = jsonDecode(entry.value);
+        if (value is Map<String, dynamic>) _entries[entry.key] = value;
+      } catch (_) {
+        debugPrint('Ignoring malformed persisted composer draft');
+      }
+    }
+  }
+
+  Object? read(String userId, String roomId, String field) =>
+      _removedUsers.contains(userId)
+      ? null
+      : _entries[_key(userId, roomId)]?[field];
+
+  void write(String userId, String roomId, String field, Object? value) {
+    if (_removedUsers.contains(userId) ||
+        userId.isEmpty ||
+        userId == 'anonymous') {
+      return;
+    }
+    final key = _key(userId, roomId);
+    final entry = _entries.putIfAbsent(key, () => {});
+    if (value == null || (field == 'text' && value == '')) {
+      entry.remove(field);
+    } else {
+      entry[field] = value;
+    }
+    if (entry.isEmpty) _entries.remove(key);
+    _pending[key] = ++_revision;
+    if (value == null || (field == 'text' && value == '')) {
+      unawaited(flush());
+    } else {
+      _writeTimer ??= Timer(const Duration(milliseconds: 300), () {
+        _writeTimer = null;
+        unawaited(flush());
+      });
+    }
+  }
+
+  Future<void> _drain() async {
+    final pending = Map.of(_pending);
+    for (final item in pending.entries) {
+      if (_pending[item.key] != item.value) continue;
+      final entry = _entries[item.key];
+      try {
+        if (entry == null) {
+          await _storage.delete(key: item.key);
+        } else {
+          await _storage.write(key: item.key, value: jsonEncode(entry));
+        }
+        if (_pending[item.key] == item.value) _pending.remove(item.key);
+      } catch (error) {
+        debugPrint('Failed to persist composer draft: ${error.runtimeType}');
+      }
+    }
+  }
+
+  Future<bool> flush() async {
+    _writeTimer?.cancel();
+    _writeTimer = null;
+    while (_writing != null) {
+      await _writing;
+    }
+    if (_pending.isNotEmpty) {
+      final writing = _writing = _drain();
+      try {
+        await writing;
+      } finally {
+        _writing = null;
+      }
+    }
+    return _pending.isEmpty;
+  }
+
+  void dispose() {
+    unawaited(flush());
+  }
+
+  int generation(String userId) => _generations.putIfAbsent(userId, () => 0);
+
+  bool acceptsGeneration(String userId, int generation) =>
+      !_removedUsers.contains(userId) && this.generation(userId) == generation;
+
+  void resumeUser(String userId) => _removedUsers.remove(userId);
+
+  void forgetUser(String userId) {
+    _generations[userId] = generation(userId) + 1;
+    _removedUsers.add(userId);
+    final prefix = _userPrefix(userId);
+    _entries.removeWhere((key, _) => key.startsWith(prefix));
+    _pending.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
+  Future<void> clearForUser(String userId) async {
+    forgetUser(userId);
+    final prefix = _userPrefix(userId);
+    await flush();
+    final values = await _storage.readAll();
+    for (final key
+        in values.keys.where((key) => key.startsWith(prefix)).toList()) {
+      await _storage.delete(key: key);
+    }
+  }
+
+  Future<void> clearAll() async {
+    for (final userId in _generations.keys.toList()) {
+      forgetUser(userId);
+    }
+    for (final key in _entries.keys) {
+      _removedUsers.add(
+        Uri.decodeComponent(key.substring(_prefix.length).split(':').first),
+      );
+    }
+    _entries.clear();
+    _pending.clear();
+    await flush();
+    final values = await _storage.readAll();
+    for (final key
+        in values.keys.where((key) => key.startsWith(_prefix)).toList()) {
+      await _storage.delete(key: key);
+    }
+  }
+}

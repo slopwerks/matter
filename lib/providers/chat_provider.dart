@@ -14,12 +14,14 @@ import '../features/push/push_runtime.dart';
 import '../src/rust/api/matrix.dart' as rust;
 import 'auth_provider.dart';
 import 'connection_provider.dart';
+import 'composer_draft_store.dart';
 import 'hidden_rooms_provider.dart';
 import 'ignored_users_persistence.dart';
 import 'message_cache_persistence.dart';
 import 'message_history_cursor.dart';
 import 'message_ordering.dart';
 import 'mutable_state.dart';
+import 'persistent_composer_state.dart';
 
 final allChatRoomsProvider = FutureProvider<List<rust.ChatRoom>>((ref) async {
   if (!ref.watch(sessionReadyProvider)) return [];
@@ -945,6 +947,7 @@ void clearActiveSessionStateFromRef(Ref ref, {bool markSessionReady = false}) {
 /// Ordinary account switches deliberately do not call this, so drafts remain
 /// available when the user switches back.
 void clearAccountComposerStateFromRef(Ref ref, String userId) {
+  ref.read(composerDraftStoreProvider).forgetUser(userId);
   _resetAccountComposerState(_ProviderAccess.fromRef(ref), userId);
 }
 
@@ -1644,7 +1647,22 @@ final editingMessageProvider =
       MutableState<rust.ChatMessage?>,
       rust.ChatMessage?,
       RoomAccountKey
-    >((key) => AccountScopedMutableState(null, key.userId));
+    >(
+      (key) => PersistentComposerState(
+        null,
+        key,
+        'editingMessage',
+        decode: (value) {
+          final message = chatMessageFromMap(value as Map<String, dynamic>);
+          return message.id.isNotEmpty &&
+                  message.isMe &&
+                  message.senderId == key.userId
+              ? message
+              : null;
+        },
+        encode: (value) => value == null ? null : chatMessageToMap(value),
+      ),
+    );
 
 final localOutgoingMessagesProvider =
     NotifierProvider.family<

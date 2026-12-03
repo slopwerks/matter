@@ -78,7 +78,9 @@ class ComposerSendController {
     final editing = ref.read(editingMessageProvider(draftKey));
     final replyTo = ref.read(replyingToProvider(draftKey));
     final replyState = ref.read(replyingToProvider(draftKey).notifier);
-    final draftState = ref.read(messageDraftProvider(draftKey).notifier);
+    final draftState = captureComposerState(
+      ref.read(messageDraftProvider(draftKey).notifier),
+    );
     final restoreKeyboard = shouldRestoreKeyboard();
     final localId = editing == null
         ? '$localOutgoingPendingPrefix${DateTime.now().microsecondsSinceEpoch}'

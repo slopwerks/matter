@@ -14,6 +14,7 @@ import '../features/push/push_room_directory.dart';
 import '../features/push/push_settings.dart';
 import '../src/rust/api/matrix.dart' as rust;
 import 'authenticated_media_cache.dart';
+import 'composer_draft_store.dart';
 import 'ignored_users_persistence.dart';
 import 'message_cache_persistence.dart';
 import 'mutable_state.dart';
@@ -237,6 +238,7 @@ Future<void> addSession({
   }
 
   await unmarkSessionRemoved(userId);
+  composerDraftStore.resumeUser(userId);
 
   // Save
   final metadataSaved = await prefs.setString(
@@ -821,6 +823,7 @@ Future<void> removeSession(String userId) async {
     download: (mxc) => rust.downloadMediaBytes(mxcUrl: mxc),
   ).clearAccount(userId);
   await const MarkdownSourceStore().clearForUser(userId);
+  await composerDraftStore.clearForUser(userId);
   for (final homeserver in removedHomeservers) {
     await clearAuthenticatedMediaCacheForSession(
       userId: userId,
@@ -946,6 +949,7 @@ Future<void> clearAllSessions() async {
     );
   }
   await const MarkdownSourceStore().clearAll();
+  await composerDraftStore.clearAll();
   await prefs.remove(_kSessions);
   await prefs.remove(_kSessionDisplayNames);
   await prefs.remove(_kActiveUserId);
