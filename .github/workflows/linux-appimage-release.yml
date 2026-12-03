@@ -1,10 +1,11 @@
 name: Linux Release (AppImage)
 
 on:
-  workflow_dispatch:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch
+  # Temporarily make this manual only
+  # push:
+  #   tags:
+  #     - "v*"
 
 permissions:
   contents: read
