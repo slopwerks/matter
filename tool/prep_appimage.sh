@@ -41,16 +41,23 @@ echo "===AppDir ready==="
 echo "To build AppImage, run: \"/path/to/appimagetool.appimage $APPIMAGE_DIR\""
 
 # TODO: Maybe switch to linuxdeploy?
-# The following script should work in theory, but the build product
-# is segfaulting on libopenh264 in my testing.
+# The following command now builds a running AppImage, but is running into
+# the same issue with lib and data locating.
 
-# linuxdeploy requires a `-l` for each .so file, so we generate the
-# list on the run.
 # NO_STRIP is required because linuxdeploy ships an older version of
 # strip that cannot handle binaries built against newer binutils.
 # https://github.com/linuxdeploy/linuxdeploy/issues/311
-
-# for i in $(ls build/linux/x64/release/bundle/lib/) ; do
-# echo -l build/linux/x64/release/bundle/lib/$i;
-# done > tool/libs.txt
-# NO_STRIP=1 linuxdeploy.appimage -e build/linux/x64/release/bundle/matter "$(cat tool/libs.txt)" -d linux/assets/moe.aks.matter.desktop -i linux/assets/matter.png --appdir $APPIMAGE_DIR --output appimage
+# FIXME: The current list of --exclude-library is gathered from local
+# testing, and almost certainly needs further tweaking.
+# Word splitting the -l list is intended behavior here.
+# # shellcheck disable=SC2046
+# NO_STRIP=1 /path/to/linuxdeploy.appimage \
+# -e build/linux/x64/release/bundle/matter \
+# $(for i in build/linux/x64/release/bundle/lib/*.so ; do echo -l "$i"; done) \
+# --exclude-library="libopenh264.so.*" \
+# --exclude-library="libunibreak.so.*" \
+# --exclude-library="libzimg.so.*" \
+# -d linux/assets/moe.aks.matter.desktop \
+# -i linux/assets/matter.png \
+# --appdir $APPIMAGE_DIR \
+# --output appimage
