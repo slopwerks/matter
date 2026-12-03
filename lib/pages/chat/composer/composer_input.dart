@@ -327,15 +327,27 @@ class MessageInputState extends ConsumerState<MessageInput> {
   bool get _expandedComposer =>
       !context.isMaterial && MediaQuery.sizeOf(context).width >= 600;
 
-  Future<void> _pasteClipboard(SelectionChangedCause cause) async {
+  void _showClipboardWarning(String message) {
+    if (mounted && ref.read(activeUserIdProvider) == _draftKey.userId) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _pasteClipboard(
+    SelectionChangedCause cause, {
+    EditableTextState? editable,
+  }) async {
     if (_readingClipboard ||
         _tools.attachmentsOpen ||
         _draftController.isSourceLoading) {
       return;
     }
-    _readingClipboard = true;
+    setState(() => _readingClipboard = true);
     try {
-      final files = await readClipboardAttachments();
+      final files = await readClipboardAttachments(
+        onWarning: _showClipboardWarning,
+      );
       if (!mounted ||
           (ref.read(activeUserIdProvider) ?? '') != _draftKey.userId) {
         return;
@@ -343,9 +355,10 @@ class MessageInputState extends ConsumerState<MessageInput> {
       if (files.isNotEmpty) {
         await previewExternalFiles(files, waitForInlineRelease: false);
       } else {
-        final editable = _focusNode.context
-            ?.findAncestorStateOfType<EditableTextState>();
-        await editable?.pasteText(cause);
+        final target =
+            editable ??
+            _focusNode.context?.findAncestorStateOfType<EditableTextState>();
+        await target?.pasteText(cause);
       }
     } catch (error) {
       if (mounted) {
@@ -353,7 +366,59 @@ class MessageInputState extends ConsumerState<MessageInput> {
             .showSnackBar(SnackBar(content: Text('粘贴失败: $error')));
       }
     } finally {
-      _readingClipboard = false;
+      if (mounted) setState(() => _readingClipboard = false);
+    }
+  }
+
+  /// Stages images the on-screen keyboard inserts (stickers, GIF panels and
+  /// clipboard history). Flutter advertises the supported MIME types for us.
+  Future<void> _stageImeContent(KeyboardInsertedContent content) async {
+    try {
+      final files = insertedContentFiles(content);
+      if (!mounted ||
+          (ref.read(activeUserIdProvider) ?? '') != _draftKey.userId) {
+        return;
+      }
+      if (files.isEmpty) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('暂不支持插入该类型的文件')));
+        return;
+      }
+      if (ref.read(composerAttachmentDraftProvider(_draftKey)).isSending) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('正在发送，请完成后再插入图片')));
+        return;
+      }
+      await previewExternalFiles(files, waitForInlineRelease: false);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('插入失败: $error')));
+      }
+    }
+  }
+
+  /// Supplies the attachment dock's "粘贴" action. Errors propagate so the
+  /// panel can report them next to the action the user tapped.
+  Future<List<XFile>> _clipboardFilesForPanel() async {
+    if (_readingClipboard ||
+        _draftController.isSourceLoading ||
+        _sender.isSending ||
+        ref.read(composerAttachmentDraftProvider(_draftKey)).isSending) {
+      return const [];
+    }
+    setState(() => _readingClipboard = true);
+    try {
+      final files = await readClipboardAttachments(
+        onWarning: _showClipboardWarning,
+      );
+      if (!mounted ||
+          (ref.read(activeUserIdProvider) ?? '') != _draftKey.userId) {
+        return const [];
+      }
+      return files;
+    } finally {
+      if (mounted) setState(() => _readingClipboard = false);
     }
   }
 
@@ -421,7 +486,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
   }
 
   Future<void> _sendMessage() async {
-    if (_sendingPendingImages) return;
+    if (_sendingPendingImages || _readingClipboard) return;
     if (_inlineImages &&
         ref.read(editingMessageProvider(_draftKey)) == null &&
         ref
@@ -436,7 +501,10 @@ class MessageInputState extends ConsumerState<MessageInput> {
 
   Future<bool> _sendPendingImages() async {
     final pending = ref.read(composerAttachmentDraftProvider(_draftKey));
-    if (_sendingPendingImages || pending.isSending || _sender.isSending) {
+    if (_sendingPendingImages ||
+        _readingClipboard ||
+        pending.isSending ||
+        _sender.isSending) {
       return false;
     }
     final sender = _pendingImagesKey.currentState;
@@ -582,6 +650,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
     final editingSourceLoading = _draftController.isSourceLoading;
     final hasImages = pendingImages.selected.isNotEmpty;
     final sendBusy =
+        _readingClipboard ||
         _sender.isSending ||
         editingSendInFlight ||
         editingSourceLoading ||
@@ -767,12 +836,16 @@ class MessageInputState extends ConsumerState<MessageInput> {
                       expanded: expanded,
                       compact: desktop,
                       readOnly: editingSourceLoading,
-                      onPaste: () {
+                      onPaste: (editable) {
                         ContextMenuController.removeAny();
                         unawaited(
-                          _pasteClipboard(SelectionChangedCause.toolbar),
+                          _pasteClipboard(
+                            SelectionChangedCause.toolbar,
+                            editable: editable,
+                          ),
                         );
                       },
+                      onContentInserted: _stageImeContent,
                       onTap: () =>
                           widget.onPanelModeChanged(InputPanelMode.keyboard),
                     ),
@@ -834,6 +907,7 @@ class MessageInputState extends ConsumerState<MessageInput> {
                                     ),
                                     composerController: _controller,
                                     composerDraft: pendingImages,
+                                    onPaste: _clipboardFilesForPanel,
                                     onImagesSelected: (items) {
                                       if (ref.read(activeUserIdProvider) !=
                                               _draftKey.userId ||

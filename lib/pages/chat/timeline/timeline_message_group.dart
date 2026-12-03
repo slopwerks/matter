@@ -207,16 +207,18 @@ class MessageGroupWidget extends ConsumerWidget {
         onAvatarLongPress: onMentionRequested == null
             ? null
             : () => onMentionRequested!(group.senderId),
-        messagesBuilder: (avatarSwipeOffset) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: _buildMessageRows(
-            context,
-            ref,
-            false,
-            mentionDisplayNames,
-            linkedAvatarOffset: avatarSwipeOffset,
-          ),
-        ),
+        messagesBuilder: (avatarSwipeOffset, lastExternalReactionsKey) =>
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: _buildMessageRows(
+                context,
+                ref,
+                false,
+                mentionDisplayNames,
+                linkedAvatarOffset: avatarSwipeOffset,
+                lastExternalReactionsKey: lastExternalReactionsKey,
+              ),
+            ),
       ),
     );
   }
@@ -227,6 +229,7 @@ class MessageGroupWidget extends ConsumerWidget {
     bool isMe,
     Map<String, String> mentionDisplayNames, {
     ValueNotifier<double>? linkedAvatarOffset,
+    GlobalKey? lastExternalReactionsKey,
   }) {
     final runs = group.imageRuns ?? chatImageRuns(group.messages);
     final viewed = runs.any((run) => run.collection)
@@ -265,6 +268,9 @@ class MessageGroupWidget extends ConsumerWidget {
             isLast: index == runs.length - 1 && group.endsCluster,
             linkedAvatarOffset: index == runs.length - 1
                 ? linkedAvatarOffset
+                : null,
+            externalReactionsKey: index == runs.length - 1
+                ? lastExternalReactionsKey
                 : null,
             imageRun: run.collection ? run : null,
           ),

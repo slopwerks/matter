@@ -11,6 +11,7 @@ import '../../providers/chat_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../src/rust/api/matrix.dart' as matrix;
 import '../../src/rust/api/matrix/desktop_notifications.dart' as rust;
+import '../../src/rust/api/matrix/notifications.dart' as notifications;
 import '../desktop/linux_tray_listener.dart' show showLinuxWindow;
 import '../diagnostics/diagnostic_exporter.dart' show redactLogMessage;
 import 'desktop_notification_runtime.dart';
@@ -148,14 +149,31 @@ class _DesktopNotificationListenerState
             .where((room) => room.id == target.roomId)
             .firstOrNull;
         if (room == null) throw StateError('房间暂不可用，请同步后再试');
+        final messageId = await notifications.getNotificationMessageId(
+          accountUserId: target.userId,
+          roomId: target.roomId,
+          eventId: target.eventId,
+        );
         await WidgetsBinding.instance.endOfFrame;
-        if (!mounted || ref.read(activeUserIdProvider) != target.userId) {
+        if (!mounted ||
+            ref.read(activeUserIdProvider) != target.userId ||
+            !await ref.read(
+              desktopNotificationsEnabledProvider(target.userId).future,
+            )) {
+          continue;
+        }
+        if (!mounted ||
+            ref.read(activeUserIdProvider) != target.userId ||
+            !ref.read(sessionReadyProvider) ||
+            !ref
+                .read(sessionsProvider)
+                .any((session) => session.userId == target.userId)) {
           continue;
         }
         if (ref
                 .read(desktopRoomNavigationProvider)
                 .open
-                ?.call(room, messageId: target.eventId) ==
+                ?.call(room, messageId: messageId) ==
             true) {
           continue;
         }
@@ -169,7 +187,7 @@ class _DesktopNotificationListenerState
                 nameEventId: room.nameEventId,
                 avatarEventId: room.avatarEventId,
                 isDm: room.roomType == 'dm',
-                initialMessageId: target.eventId,
+                initialMessageId: messageId,
               ),
             ),
           ),

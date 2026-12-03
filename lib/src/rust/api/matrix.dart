@@ -11,7 +11,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'matrix.freezed.dart';
 
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SyncNotification`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Initialize persisted logging before startup session discovery begins.
 void initializeLogStore({required String dataDir}) =>
@@ -831,6 +831,93 @@ Future<void> inviteUserToRoom({
   userId: userId,
 );
 
+/// Kick a member from a joined non-space room.
+Future<void> kickRoomMember({
+  required String accountUserId,
+  required String roomId,
+  required String userId,
+  String? reason,
+}) => RustLib.instance.api.crateApiMatrixKickRoomMember(
+  accountUserId: accountUserId,
+  roomId: roomId,
+  userId: userId,
+  reason: reason,
+);
+
+/// Ban a user from a joined non-space room.
+Future<void> banRoomMember({
+  required String accountUserId,
+  required String roomId,
+  required String userId,
+  String? reason,
+}) => RustLib.instance.api.crateApiMatrixBanRoomMember(
+  accountUserId: accountUserId,
+  roomId: roomId,
+  userId: userId,
+  reason: reason,
+);
+
+/// Unban a user from a joined non-space room.
+Future<void> unbanRoomMember({
+  required String accountUserId,
+  required String roomId,
+  required String userId,
+  String? reason,
+}) => RustLib.instance.api.crateApiMatrixUnbanRoomMember(
+  accountUserId: accountUserId,
+  roomId: roomId,
+  userId: userId,
+  reason: reason,
+);
+
+/// Update a member's power level in a joined non-space room.
+Future<void> setMemberPowerLevel({
+  required String accountUserId,
+  required String roomId,
+  required String userId,
+  required PlatformInt64 powerLevel,
+}) => RustLib.instance.api.crateApiMatrixSetMemberPowerLevel(
+  accountUserId: accountUserId,
+  roomId: roomId,
+  userId: userId,
+  powerLevel: powerLevel,
+);
+
+/// Update power-level thresholds for a joined non-space room.
+Future<void> updateRoomPowerLevels({
+  required String accountUserId,
+  required String roomId,
+  required RoomPowerLevelUpdate update,
+}) => RustLib.instance.api.crateApiMatrixUpdateRoomPowerLevels(
+  accountUserId: accountUserId,
+  roomId: roomId,
+  update: update,
+);
+
+/// Report a message event in a joined non-space room.
+Future<void> reportMessage({
+  required String accountUserId,
+  required String roomId,
+  required String eventId,
+  String? reason,
+}) => RustLib.instance.api.crateApiMatrixReportMessage(
+  accountUserId: accountUserId,
+  roomId: roomId,
+  eventId: eventId,
+  reason: reason,
+);
+
+/// Report a room as inappropriate.
+Future<void> reportRoom({
+  required String accountUserId,
+  required String roomId,
+  required String reason,
+}) => RustLib.instance.api.crateApiMatrixReportRoom(
+  accountUserId: accountUserId,
+  roomId: roomId,
+  reason: reason,
+);
+
 /// Update a joined non-space room's name and topic.
 Future<RoomDetailsUpdate> updateRoomDetails({
   required String accountUserId,
@@ -1142,6 +1229,14 @@ Future<void> sendTypingNotice({
 Future<List<Contact>> getRoomMembers({required String roomId}) =>
     RustLib.instance.api.crateApiMatrixGetRoomMembers(roomId: roomId);
 
+/// Get banned members of a joined non-space room.
+Future<List<BannedMember>> getRoomBannedMembers({required String roomId}) =>
+    RustLib.instance.api.crateApiMatrixGetRoomBannedMembers(roomId: roomId);
+
+/// Get power-level configuration and current-user capabilities for a room.
+Future<RoomPowerLevelsInfo> getRoomPowerLevels({required String roomId}) =>
+    RustLib.instance.api.crateApiMatrixGetRoomPowerLevels(roomId: roomId);
+
 /// Get the avatar URL for a room.
 Future<String?> getRoomAvatarUrl({required String roomId}) =>
     RustLib.instance.api.crateApiMatrixGetRoomAvatarUrl(roomId: roomId);
@@ -1402,6 +1497,38 @@ class AuthResult {
           needsUiaa == other.needsUiaa &&
           session == other.session &&
           flows == other.flows;
+}
+
+/// A banned member of a room.
+class BannedMember {
+  final String userId;
+  final String displayName;
+  final String? avatarUrl;
+  final String? reason;
+
+  const BannedMember({
+    required this.userId,
+    required this.displayName,
+    this.avatarUrl,
+    this.reason,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      displayName.hashCode ^
+      avatarUrl.hashCode ^
+      reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BannedMember &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          displayName == other.displayName &&
+          avatarUrl == other.avatarUrl &&
+          reason == other.reason;
 }
 
 class ChatMessage {
@@ -1987,6 +2114,25 @@ class LogFileContent {
           content == other.content;
 }
 
+/// Explicit power level entry for a room member.
+class MemberPowerLevel {
+  final String userId;
+  final PlatformInt64 powerLevel;
+
+  const MemberPowerLevel({required this.userId, required this.powerLevel});
+
+  @override
+  int get hashCode => userId.hashCode ^ powerLevel.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemberPowerLevel &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          powerLevel == other.powerLevel;
+}
+
 enum MemberRole { creator, administrator, moderator, member }
 
 /// A single member's read receipt on a message.
@@ -2378,6 +2524,173 @@ class RoomDetailsUpdate {
           topicEventId == other.topicEventId &&
           nameError == other.nameError &&
           topicError == other.topicError;
+}
+
+/// Partial update for a room's power-level thresholds.
+class RoomPowerLevelUpdate {
+  final PlatformInt64? usersDefault;
+  final PlatformInt64? eventsDefault;
+  final PlatformInt64? stateDefault;
+  final PlatformInt64? invite;
+  final PlatformInt64? kick;
+  final PlatformInt64? ban;
+  final PlatformInt64? redact;
+  final PlatformInt64? roomName;
+  final PlatformInt64? roomAvatar;
+  final PlatformInt64? roomTopic;
+  final PlatformInt64? notificationsRoom;
+
+  const RoomPowerLevelUpdate({
+    this.usersDefault,
+    this.eventsDefault,
+    this.stateDefault,
+    this.invite,
+    this.kick,
+    this.ban,
+    this.redact,
+    this.roomName,
+    this.roomAvatar,
+    this.roomTopic,
+    this.notificationsRoom,
+  });
+
+  static Future<RoomPowerLevelUpdate> default_() =>
+      RustLib.instance.api.crateApiMatrixRoomPowerLevelUpdateDefault();
+
+  @override
+  int get hashCode =>
+      usersDefault.hashCode ^
+      eventsDefault.hashCode ^
+      stateDefault.hashCode ^
+      invite.hashCode ^
+      kick.hashCode ^
+      ban.hashCode ^
+      redact.hashCode ^
+      roomName.hashCode ^
+      roomAvatar.hashCode ^
+      roomTopic.hashCode ^
+      notificationsRoom.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomPowerLevelUpdate &&
+          runtimeType == other.runtimeType &&
+          usersDefault == other.usersDefault &&
+          eventsDefault == other.eventsDefault &&
+          stateDefault == other.stateDefault &&
+          invite == other.invite &&
+          kick == other.kick &&
+          ban == other.ban &&
+          redact == other.redact &&
+          roomName == other.roomName &&
+          roomAvatar == other.roomAvatar &&
+          roomTopic == other.roomTopic &&
+          notificationsRoom == other.notificationsRoom;
+}
+
+/// Power-level configuration and current-user capabilities for a room.
+class RoomPowerLevelsInfo {
+  final String myUserId;
+  final PlatformInt64 myPowerLevel;
+  final bool myIsCreator;
+  final List<String> creatorIds;
+  final List<MemberPowerLevel> userLevels;
+  final PlatformInt64 usersDefault;
+  final PlatformInt64 eventsDefault;
+  final PlatformInt64 stateDefault;
+  final PlatformInt64 invite;
+  final PlatformInt64 kick;
+  final PlatformInt64 ban;
+  final PlatformInt64 redact;
+  final PlatformInt64 roomName;
+  final PlatformInt64 roomAvatar;
+  final PlatformInt64 roomTopic;
+  final PlatformInt64 notificationsRoom;
+  final bool canInvite;
+  final bool canKick;
+  final bool canBan;
+  final bool canUnban;
+  final bool canRedactOther;
+  final bool canChangePowerLevels;
+
+  const RoomPowerLevelsInfo({
+    required this.myUserId,
+    required this.myPowerLevel,
+    required this.myIsCreator,
+    required this.creatorIds,
+    required this.userLevels,
+    required this.usersDefault,
+    required this.eventsDefault,
+    required this.stateDefault,
+    required this.invite,
+    required this.kick,
+    required this.ban,
+    required this.redact,
+    required this.roomName,
+    required this.roomAvatar,
+    required this.roomTopic,
+    required this.notificationsRoom,
+    required this.canInvite,
+    required this.canKick,
+    required this.canBan,
+    required this.canUnban,
+    required this.canRedactOther,
+    required this.canChangePowerLevels,
+  });
+
+  @override
+  int get hashCode =>
+      myUserId.hashCode ^
+      myPowerLevel.hashCode ^
+      myIsCreator.hashCode ^
+      creatorIds.hashCode ^
+      userLevels.hashCode ^
+      usersDefault.hashCode ^
+      eventsDefault.hashCode ^
+      stateDefault.hashCode ^
+      invite.hashCode ^
+      kick.hashCode ^
+      ban.hashCode ^
+      redact.hashCode ^
+      roomName.hashCode ^
+      roomAvatar.hashCode ^
+      roomTopic.hashCode ^
+      notificationsRoom.hashCode ^
+      canInvite.hashCode ^
+      canKick.hashCode ^
+      canBan.hashCode ^
+      canUnban.hashCode ^
+      canRedactOther.hashCode ^
+      canChangePowerLevels.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoomPowerLevelsInfo &&
+          runtimeType == other.runtimeType &&
+          myUserId == other.myUserId &&
+          myPowerLevel == other.myPowerLevel &&
+          myIsCreator == other.myIsCreator &&
+          creatorIds == other.creatorIds &&
+          userLevels == other.userLevels &&
+          usersDefault == other.usersDefault &&
+          eventsDefault == other.eventsDefault &&
+          stateDefault == other.stateDefault &&
+          invite == other.invite &&
+          kick == other.kick &&
+          ban == other.ban &&
+          redact == other.redact &&
+          roomName == other.roomName &&
+          roomAvatar == other.roomAvatar &&
+          roomTopic == other.roomTopic &&
+          notificationsRoom == other.notificationsRoom &&
+          canInvite == other.canInvite &&
+          canKick == other.canKick &&
+          canBan == other.canBan &&
+          canUnban == other.canUnban &&
+          canRedactOther == other.canRedactOther &&
+          canChangePowerLevels == other.canChangePowerLevels;
 }
 
 class SessionTokenUpdate {

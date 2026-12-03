@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../src/rust/api/matrix.dart' as rust show redactMessage;
 import '../../../src/rust/api/matrix.dart' hide redactMessage;
 import '../../../theme/neu_colors.dart';
 
@@ -20,6 +21,7 @@ import '../message_pin_actions.dart';
 import '../forward_message_sheet.dart';
 import '../emoji_picker_panel.dart';
 import '../action_failure_message.dart';
+import '../room_moderation_helpers.dart';
 import 'timeline_message_menu.dart';
 import 'timeline_reactions_bar.dart';
 
@@ -205,6 +207,14 @@ class TimelineMessageActions {
     final canPin =
         message.msgType != MessageType.event &&
         !isLocalOutgoingMessage(message.id);
+    final canReport =
+        !message.isMe &&
+        message.msgType != MessageType.event &&
+        !isLocalOutgoingMessage(message.id);
+    final initialPowerLevels = canReport
+        ? container.read(roomPowerLevelsProvider(roomId)).asData?.value
+        : null;
+    var canRedactOther = initialPowerLevels?.canRedactOther == true;
     bool? isPinned;
     var pinStateLoading = canPin;
     var menuOpen = true;
@@ -261,18 +271,60 @@ class TimelineMessageActions {
         },
         onRecall: () async {
           try {
+            if (!message.isMe) {
+              final confirmed = await showNeuConfirm(
+                overlayContext,
+                title: '删除消息',
+                message: '确定要删除 ${message.senderName} 的这条消息吗？',
+                confirmLabel: '删除',
+                danger: true,
+              );
+              if (!confirmed ||
+                  !overlayContext.mounted ||
+                  container.read(activeUserIdProvider) != menuAccount) {
+                return;
+              }
+              await rust.redactMessage(
+                accountUserId: menuAccount,
+                roomId: roomId,
+                eventId: message.id,
+              );
+              await recordMessageRedaction(container.read, (
+                roomId: roomId,
+                userId: menuAccount,
+              ), message.id);
+              if (overlayContext.mounted &&
+                  container.read(activeUserIdProvider) == menuAccount) {
+                unawaited(refreshMessagesContainer(container, roomId));
+                container.invalidate(allChatRoomsProvider);
+              }
+              return;
+            }
             await redactMessage(ref, roomId, message.id);
           } catch (e) {
             if (overlayContext.mounted) {
               ScaffoldMessenger.of(overlayContext).showSnackBar(
                 SnackBar(
-                  content: Text('撤回失败: $e'),
+                  content: Text(
+                    '${message.isMe ? '撤回' : '删除'}失败: ${actionFailureMessage(e)}',
+                  ),
                   duration: const Duration(seconds: 2),
                 ),
               );
             }
           }
         },
+        canRedactOther: canRedactOther,
+        onReport: canReport
+            ? () => unawaited(
+                reportMessageAction(
+                  messengerContext,
+                  container,
+                  message,
+                  menuAccount,
+                ),
+              )
+            : null,
         isPinned: isPinned,
         pinStateLoading: pinStateLoading,
         onPin: isPinned == null
@@ -364,11 +416,34 @@ class TimelineMessageActions {
         ),
         onShowFullEmojiPicker: () =>
             _showEmojiPicker(overlayContext, ref, message),
+        onViewReactions: message.reactions.isNotEmpty
+            ? () => showTimelineReactionsSheet(
+                overlayContext,
+                message: message,
+                membersById: membersById,
+                currentUserId: menuAccount.isEmpty ? null : menuAccount,
+              )
+            : null,
       ),
     );
     // Confirm the menu appeared with a light haptic.
     HapticFeedback.selectionClick();
     overlay.insert(entry);
+    if (canReport && initialPowerLevels == null) {
+      unawaited(
+        container
+            .read(roomPowerLevelsProvider(roomId).future)
+            .then((levels) {
+              if (!menuOpen || !overlayContext.mounted) return;
+              final nextRedact = levels?.canRedactOther == true;
+              if (nextRedact != canRedactOther) {
+                canRedactOther = nextRedact;
+                entry.markNeedsBuild();
+              }
+            })
+            .catchError((_) {}),
+      );
+    }
     if (!canPin) return;
     try {
       final pinnedIds = await getPinnedEventIds(
@@ -444,6 +519,52 @@ class TimelineMessageActions {
       ScaffoldMessenger.of(toastContext).showSnackBar(
         SnackBar(
           content: Text('+1 失败: ${actionFailureMessage(error)}'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  /// Reports an inappropriate message event to the user's homeserver.
+  Future<void> reportMessageAction(
+    BuildContext messengerContext,
+    ProviderContainer container,
+    ChatMessage message,
+    String account,
+  ) async {
+    if (account.isEmpty || !messengerContext.mounted) return;
+    if (container.read(activeUserIdProvider) != account) return;
+    final result = await showModerationReasonDialog(
+      messengerContext,
+      title: '举报消息',
+      message: '向服务器管理员举报 ${message.senderName} 发送的此消息。',
+      confirmLabel: '提交举报',
+      hint: '举报原因（可选）',
+      danger: true,
+    );
+    if (result == null || !messengerContext.mounted) return;
+    if (container.read(activeUserIdProvider) != account) return;
+    final toastContext = overlayActionContext(messengerContext);
+    try {
+      await reportMessage(
+        accountUserId: account,
+        roomId: roomId,
+        eventId: message.id,
+        reason: result.reason.isEmpty ? null : result.reason,
+      );
+      if (!toastContext.mounted ||
+          container.read(activeUserIdProvider) != account) {
+        return;
+      }
+      neuToast(toastContext, '已提交消息举报');
+    } catch (error) {
+      if (!toastContext.mounted ||
+          container.read(activeUserIdProvider) != account) {
+        return;
+      }
+      ScaffoldMessenger.of(toastContext).showSnackBar(
+        SnackBar(
+          content: Text(actionFailureMessage(error)),
           duration: const Duration(seconds: 2),
         ),
       );

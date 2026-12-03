@@ -14,6 +14,9 @@ class MaterialRoomMemberRow extends StatelessWidget {
     required this.ignored,
     required this.tooltip,
     required this.onToggleIgnored,
+    this.roleBadge,
+    this.onMoreActions,
+    this.actionTooltip,
   });
 
   final rust.Contact member;
@@ -21,6 +24,9 @@ class MaterialRoomMemberRow extends StatelessWidget {
   final bool ignored;
   final String tooltip;
   final VoidCallback? onToggleIgnored;
+  final Widget? roleBadge;
+  final VoidCallback? onMoreActions;
+  final String? actionTooltip;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -29,7 +35,14 @@ class MaterialRoomMemberRow extends StatelessWidget {
       name: member.name,
       userId: member.id,
       avatarUrl: member.avatarUrl,
-      trailing: isCurrentUser
+      badge: roleBadge,
+      trailing: onMoreActions != null
+          ? IconButton(
+              tooltip: actionTooltip ?? '成员操作',
+              icon: const Icon(Icons.more_vert_rounded),
+              onPressed: onMoreActions,
+            )
+          : isCurrentUser
           ? null
           : IconButton(
               tooltip: tooltip,
@@ -107,6 +120,7 @@ class MaterialMemberIdentity extends StatelessWidget {
     required this.userId,
     this.avatarUrl,
     this.reason,
+    this.badge,
     this.trailing,
   });
 
@@ -114,6 +128,7 @@ class MaterialMemberIdentity extends StatelessWidget {
   final String userId;
   final String? avatarUrl;
   final String? reason;
+  final Widget? badge;
   final Widget? trailing;
 
   @override
@@ -128,7 +143,18 @@ class MaterialMemberIdentity extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(name, style: materialListTitleStyle(theme)),
+              if (badge != null)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(name, style: materialListTitleStyle(theme)),
+                    badge!,
+                  ],
+                )
+              else
+                Text(name, style: materialListTitleStyle(theme)),
               const SizedBox(height: 2),
               Text(userId, style: theme.textTheme.bodySmall),
               if (reason?.isNotEmpty == true) ...[

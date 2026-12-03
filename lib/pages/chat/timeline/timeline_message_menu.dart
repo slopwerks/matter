@@ -88,11 +88,14 @@ class TimelineMessageMenu extends StatefulWidget {
   final VoidCallback onForward;
   final VoidCallback onEdit;
   final VoidCallback onRecall;
+  final bool canRedactOther;
+  final VoidCallback? onReport;
   final bool? isPinned;
   final bool pinStateLoading;
   final VoidCallback? onPin;
   final void Function(String emoji) onReact;
   final VoidCallback onShowFullEmojiPicker;
+  final VoidCallback? onViewReactions;
   final VoidCallback? onReadFullScreen;
 
   const TimelineMessageMenu({
@@ -109,11 +112,14 @@ class TimelineMessageMenu extends StatefulWidget {
     required this.onForward,
     required this.onEdit,
     required this.onRecall,
+    this.canRedactOther = false,
+    this.onReport,
     required this.isPinned,
     required this.pinStateLoading,
     required this.onPin,
     required this.onReact,
     required this.onShowFullEmojiPicker,
+    this.onViewReactions,
     this.onReadFullScreen,
   });
 
@@ -314,6 +320,12 @@ class TimelineMessageMenuState extends State<TimelineMessageMenu> {
             label: '添加贴纸包',
             onTap: () => _select(widget.onAddStickerPack!),
           ),
+        if (!isEvent && widget.onViewReactions != null)
+          _IconTextAction(
+            icon: Icons.people_outline_rounded,
+            label: '回应详情',
+            onTap: () => _select(widget.onViewReactions!),
+          ),
         if (!isEvent)
           _IconTextAction(
             icon: Icons.forward_rounded,
@@ -360,10 +372,17 @@ class TimelineMessageMenuState extends State<TimelineMessageMenu> {
             label: '编辑',
             onTap: () => _select(widget.onEdit),
           ),
-        if (widget.isMe)
+        if (!widget.isMe && !isEvent && widget.onReport != null)
+          _IconTextAction(
+            icon: Icons.flag_outlined,
+            label: '举报',
+            destructive: true,
+            onTap: () => _select(widget.onReport!),
+          ),
+        if (widget.isMe || (!isEvent && widget.canRedactOther))
           _IconTextAction(
             icon: Icons.delete_outline_rounded,
-            label: '撤回',
+            label: widget.isMe ? '撤回' : '删除',
             destructive: true,
             onTap: () => _select(widget.onRecall),
           ),

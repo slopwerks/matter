@@ -23,6 +23,7 @@ class PollMessageBubble extends ConsumerStatefulWidget {
   final rust.PollInfo poll;
   final bool isMe;
   final Widget metadata;
+  final Widget? reactions;
   final double maxWidth;
   final PollVoteCallback? onVote;
   final PollEndCallback? onEnd;
@@ -35,6 +36,7 @@ class PollMessageBubble extends ConsumerStatefulWidget {
     required this.poll,
     required this.isMe,
     required this.metadata,
+    this.reactions,
     this.maxWidth = 280,
     this.onVote,
     this.onEnd,
@@ -367,6 +369,10 @@ class _PollMessageBubbleState extends ConsumerState<PollMessageBubble> {
                             ),
                           ),
                         ),
+                      ],
+                      if (widget.reactions != null) ...[
+                        const SizedBox(height: 8),
+                        widget.reactions!,
                       ],
                     ],
                   ),

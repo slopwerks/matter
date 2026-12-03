@@ -4,6 +4,7 @@ import '../../widgets/material_list_detail.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
 import '../../theme/material_theme.dart';
 import '../../theme/neu_colors.dart';
@@ -12,6 +13,7 @@ import '../../widgets/floating_app_bar.dart';
 import '../../widgets/grouped_rows.dart';
 import '../../widgets/material_detail_card.dart';
 import 'material_room_member_rows.dart';
+import 'room_moderation_helpers.dart';
 import 'room_sticker_packs_page.dart';
 
 enum RoomPanelAction { manage, search, pins }
@@ -25,6 +27,7 @@ class MaterialRoomDetailsPanel extends ConsumerWidget {
     this.avatarUrl,
     required this.onManage,
     this.onTimelineAction,
+    this.onRoomLeft,
   });
 
   final String roomId;
@@ -32,6 +35,7 @@ class MaterialRoomDetailsPanel extends ConsumerWidget {
   final String? avatarUrl;
   final VoidCallback onManage;
   final ValueChanged<RoomPanelAction>? onTimelineAction;
+  final VoidCallback? onRoomLeft;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -120,6 +124,31 @@ class MaterialRoomDetailsPanel extends ConsumerWidget {
                       ),
                       const Divider(),
                       RoomStickerPacksTile(roomId: roomId),
+                      const Divider(),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.flag_outlined,
+                          color: theme.colorScheme.error,
+                        ),
+                        title: Text(
+                          '举报房间',
+                          style: TextStyle(color: theme.colorScheme.error),
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () {
+                          final accountUserId =
+                              ref.read(activeUserIdProvider) ?? '';
+                          promptAndReportRoom(
+                            context,
+                            ref,
+                            roomId: roomId,
+                            roomName: roomName,
+                            accountUserId: accountUserId,
+                            onRoomLeft: onRoomLeft,
+                          );
+                        },
+                      ),
                       const Divider(),
                       Text('房间 ID', style: theme.textTheme.labelMedium),
                       const SizedBox(height: 4),

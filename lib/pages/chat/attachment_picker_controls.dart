@@ -5,8 +5,11 @@ import '../../theme/neu_colors.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/neu_surface.dart';
 
-/// The four attachment modes offered by the floating frosted-glass bar.
-enum AttachmentTab { media, file, poll, location }
+/// The attachment modes offered by the floating frosted-glass bar.
+///
+/// [file] and [clipboard] are actions rather than persistent tabs: they never
+/// become the selected tab.
+enum AttachmentTab { media, file, poll, location, clipboard }
 
 const attachmentDockHeight = 72.0;
 const attachmentDockGap = 8.0;
@@ -19,22 +22,41 @@ class AttachmentTabBar extends StatelessWidget {
   final AttachmentTab tab;
   final bool isFileBusy;
   final ValueChanged<AttachmentTab>? onTabChanged;
+  final VoidCallback? onPaste;
 
   const AttachmentTabBar({
     super.key,
     required this.tab,
     required this.isFileBusy,
     required this.onTabChanged,
+    this.onPaste,
   });
 
   @override
   Widget build(BuildContext context) {
-    final items = const [
-      _TabItem(AttachmentTab.media, Icons.photo_library_rounded, '图片'),
-      _TabItem(AttachmentTab.file, Icons.folder_rounded, '文件'),
-      _TabItem(AttachmentTab.poll, Icons.poll_rounded, '投票'),
-      _TabItem(AttachmentTab.location, Icons.location_on_rounded, '地址'),
+    final items = [
+      const _TabItem(AttachmentTab.media, Icons.photo_library_rounded, '图片'),
+      const _TabItem(AttachmentTab.file, Icons.folder_rounded, '文件'),
+      const _TabItem(AttachmentTab.poll, Icons.poll_rounded, '投票'),
+      const _TabItem(AttachmentTab.location, Icons.location_on_rounded, '地址'),
+      if (onPaste != null)
+        const _TabItem(
+          AttachmentTab.clipboard,
+          Icons.content_paste_rounded,
+          '粘贴',
+        ),
     ];
+    // [AttachmentTab.clipboard] is an action, so the dock keeps its previous
+    // selection instead of asserting on an index that has no destination.
+    final selectedIndex = items.indexWhere((item) => item.tab == tab);
+    void select(_TabItem item) {
+      if (item.tab == AttachmentTab.clipboard) {
+        onPaste?.call();
+      } else {
+        onTabChanged?.call(item.tab);
+      }
+    }
+
     if (context.isMaterial) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
@@ -51,10 +73,10 @@ class AttachmentTabBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(materialSurfaceRadius),
               child: NavigationBar(
                 height: attachmentDockHeight - attachmentDockGap,
-                selectedIndex: tab.index,
+                selectedIndex: selectedIndex < 0 ? 0 : selectedIndex,
                 onDestinationSelected: onTabChanged == null
                     ? null
-                    : (index) => onTabChanged!(AttachmentTab.values[index]),
+                    : (index) => select(items[index]),
                 destinations: [
                   for (final item in items)
                     NavigationDestination(
@@ -90,9 +112,7 @@ class AttachmentTabBar extends StatelessWidget {
                   item: item,
                   selected: tab == item.tab,
                   busy: item.tab == AttachmentTab.file && isFileBusy,
-                  onTap: onTabChanged == null
-                      ? null
-                      : () => onTabChanged!(item.tab),
+                  onTap: onTabChanged == null ? null : () => select(item),
                 ),
             ],
           ),

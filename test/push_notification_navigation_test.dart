@@ -11,6 +11,7 @@ import 'package:matter/features/push/fcm_push_runtime.dart';
 import 'package:matter/features/desktop/linux_tray_listener.dart';
 import 'package:matter/features/push/desktop_notification_listener.dart';
 import 'package:matter/features/push/desktop_notification_runtime.dart';
+import 'package:matter/features/push/desktop_notification_settings.dart';
 import 'package:matter/features/push/firebase_client_config.dart';
 import 'package:matter/features/push/push_notification_listener.dart';
 import 'package:matter/features/push/push_providers.dart';
@@ -33,6 +34,19 @@ class _NavTestRustApi implements RustLibApi {
   final syncEvents = StreamController<rust.SyncEvent>.broadcast();
   final typingEvents = StreamController<rust.TypingNotification>.broadcast();
   List<rust.ChatRoom> rooms = const [];
+  final notificationMessageIds = <String, String?>{};
+  Future<String?> Function()? resolveNotification;
+
+  @override
+  Future<String?> crateApiMatrixNotificationsGetNotificationMessageId({
+    required String accountUserId,
+    required String roomId,
+    required String eventId,
+  }) async => resolveNotification != null
+      ? await resolveNotification!()
+      : notificationMessageIds.containsKey(eventId)
+      ? notificationMessageIds[eventId]
+      : eventId;
 
   @override
   rust.ConnectionStatus crateApiMatrixGetConnectionStatus() =>
@@ -315,6 +329,8 @@ void main() {
   });
 
   setUp(() {
+    api.notificationMessageIds.clear();
+    api.resolveNotification = null;
     AndroidFlutterLocalNotificationsPlugin.registerWith();
     fcmPushRuntime.initialTarget = null;
     fcmPushRuntime.configuration = const FirebaseClientConfig(
@@ -417,6 +433,124 @@ void main() {
       },
       variant: const TargetPlatformVariant({TargetPlatform.android}),
     );
+  }
+
+  for (final desktop in [false, true]) {
+    for (final scenario in [
+      'reaction',
+      'redacted',
+      'account switch',
+      'disabled',
+    ]) {
+      testWidgets(
+        'notification resolution handles $scenario desktop=$desktop',
+        (tester) async {
+          const tray = MethodChannel('moe.aks.matter/tray');
+          if (desktop) {
+            tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+              tray,
+              (_) async => null,
+            );
+            addTearDown(
+              () => tester.binding.defaultBinaryMessenger
+                  .setMockMethodCallHandler(tray, null),
+            );
+          }
+          final runtime = desktop ? _DesktopRuntime() : null;
+          if (runtime != null) {
+            addTearDown(() async {
+              await runtime.clicks.close();
+              runtime.dispose();
+            });
+          }
+          final app = await _pumpApp(
+            tester,
+            api,
+            desktopRuntime: runtime,
+            platform: desktop ? TargetPlatform.linux : TargetPlatform.android,
+          );
+          api.notificationMessageIds[r'$reaction'] = r'$annotated-message';
+          if (scenario == 'redacted') {
+            api.notificationMessageIds[r'$reaction'] = null;
+          }
+          final resolution = Completer<String?>();
+          var resolving = false;
+          if (scenario == 'account switch' || scenario == 'disabled') {
+            api.resolveNotification = () {
+              resolving = true;
+              return resolution.future;
+            };
+          }
+          var opened = false;
+          String? openedMessageId;
+          if (desktop) {
+            app.container
+                .read(desktopRoomNavigationProvider)
+                .open = (room, {messageId}) {
+              openedMessageId = messageId;
+              opened = true;
+              return true;
+            };
+          } else {
+            app.container
+                .read(notificationRoomNavigationProvider)
+                .open = (room, {messageId}) async {
+              openedMessageId = messageId;
+              opened = true;
+              return true;
+            };
+          }
+          final target = PushTarget(
+            userId: _userId,
+            roomId: '!roomA:example.org',
+            eventId: r'$reaction',
+            registrationId: desktop ? 'desktop' : 'current',
+          );
+          if (runtime != null) {
+            runtime.clicks.add(target);
+          } else {
+            fcmPushRuntime.emitOpenedForTest(target);
+          }
+          await tester.pumpAndSettle();
+          if (scenario == 'account switch' || scenario == 'disabled') {
+            expect(resolving, isTrue);
+            if (scenario == 'account switch') {
+              app.container.read(activeUserIdProvider.notifier).value =
+                  '@bob:example.org';
+            } else if (desktop) {
+              await saveDesktopNotificationsEnabled(_userId, false);
+              app.container.invalidate(
+                desktopNotificationsEnabledProvider(_userId),
+              );
+            } else {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString(
+                pushSettingsKey(_userId),
+                jsonEncode(
+                  const PushSettings(
+                    enabled: false,
+                    registrationId: 'current',
+                  ).toJson(),
+                ),
+              );
+            }
+            resolution.complete(r'$annotated-message');
+            await tester.pumpAndSettle();
+            expect(opened, isFalse);
+          } else {
+            expect(opened, isTrue);
+            expect(
+              openedMessageId,
+              scenario == 'redacted' ? null : r'$annotated-message',
+            );
+          }
+          expect(target.eventId, r'$reaction');
+        },
+        variant: TargetPlatformVariant({
+          desktop ? TargetPlatform.linux : TargetPlatform.android,
+        }),
+      );
+    }
   }
 
   testWidgets(
@@ -619,6 +753,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      api.notificationMessageIds[r'$e6'] = r'$annotated-message';
       fcmPushRuntime.emitOpenedForTest(
         const PushTarget(
           userId: _userId,
@@ -631,6 +766,12 @@ void main() {
 
       expect(find.byType(ChatDetailPage), findsOneWidget);
       expect(navigatorKey.currentState!.canPop(), isTrue);
+      expect(
+        tester
+            .widget<ChatDetailPage>(find.byType(ChatDetailPage))
+            .initialMessageId,
+        r'$annotated-message',
+      );
     },
     variant: const TargetPlatformVariant({TargetPlatform.android}),
   );

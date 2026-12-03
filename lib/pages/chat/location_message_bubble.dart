@@ -38,6 +38,7 @@ class LocationMessageBubble extends StatelessWidget {
   final String geoUri;
   final bool isMe;
   final Widget metadata;
+  final Widget? reactions;
   final double maxWidth;
   final BorderRadius? borderRadius;
   final LocationUriLauncher? launchUri;
@@ -48,6 +49,7 @@ class LocationMessageBubble extends StatelessWidget {
     required this.geoUri,
     required this.isMe,
     required this.metadata,
+    this.reactions,
     this.maxWidth = 240,
     this.borderRadius,
     this.launchUri,
@@ -123,32 +125,47 @@ class LocationMessageBubble extends StatelessWidget {
                 child: InkWell(
                   onTap: () => _open(context),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 22),
-                    child: Row(
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      12,
+                      12,
+                      reactions != null ? 26 : 22,
+                    ),
+                    child: Column(
                       mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        AttachmentBubbleIcon(
-                          icon: Icons.location_on_rounded,
-                          isMe: isMe,
-                          location: true,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AttachmentBubbleIcon(
+                              icon: Icons.location_on_rounded,
+                              isMe: isMe,
+                              location: true,
+                            ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                label,
+                                style:
+                                    (context.isMaterial
+                                            ? theme.textTheme.titleSmall
+                                            : theme.textTheme.bodyMedium)
+                                        ?.copyWith(color: foreground),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.open_in_new_rounded,
+                              size: 18,
+                              color: trailing,
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 10),
-                        Flexible(
-                          child: Text(
-                            label,
-                            style:
-                                (context.isMaterial
-                                        ? theme.textTheme.titleSmall
-                                        : theme.textTheme.bodyMedium)
-                                    ?.copyWith(color: foreground),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Icon(
-                          Icons.open_in_new_rounded,
-                          size: 18,
-                          color: trailing,
-                        ),
+                        if (reactions != null) ...[
+                          const SizedBox(height: 8),
+                          reactions!,
+                        ],
                       ],
                     ),
                   ),

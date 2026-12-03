@@ -201,6 +201,7 @@ class FileMessageBubble extends ConsumerStatefulWidget {
   final String? imageUrl;
   final bool isMe;
   final Widget metadata;
+  final Widget? reactions;
   final double maxWidth;
   final BorderRadius? borderRadius;
 
@@ -217,6 +218,7 @@ class FileMessageBubble extends ConsumerStatefulWidget {
     this.imageUrl,
     required this.isMe,
     required this.metadata,
+    this.reactions,
     this.maxWidth = 312,
     this.borderRadius,
   });
@@ -519,7 +521,12 @@ class _FileMessageBubbleState extends ConsumerState<FileMessageBubble> {
                           previewMarkdown: _isMarkdown,
                         ),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      12,
+                      12,
+                      widget.reactions != null ? 26 : 24,
+                    ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -691,6 +698,10 @@ class _FileMessageBubbleState extends ConsumerState<FileMessageBubble> {
                               color: foreground,
                             ),
                           ),
+                        ],
+                        if (widget.reactions != null) ...[
+                          const SizedBox(height: 8),
+                          widget.reactions!,
                         ],
                       ],
                     ),
