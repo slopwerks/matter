@@ -68,10 +68,16 @@ final class KeyboardInsetsBridge: NSObject, FlutterStreamHandler {
   }
 
   private func settled(_ notification: Notification) {
-    guard Self.accepts(notification),
-          let view = viewController()?.viewIfLoaded, let window = view.window else { return }
+    guard Self.accepts(notification) else { return }
     let hidden = notification.name == UIResponder.keyboardDidHideNotification
     guard hidden || notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] is NSValue else { return }
+    animating = false
+    lastHeight = nil
+    guard let view = viewController()?.viewIfLoaded, let window = view.window else {
+      // Completion is known, but detached geometry is not a zero-height inset.
+      sink?(["animating": false])
+      return
+    }
     let frame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
     let screen = window.screen
     let viewFrame = view.convert(view.bounds, to: screen.coordinateSpace)
@@ -82,7 +88,6 @@ final class KeyboardInsetsBridge: NSObject, FlutterStreamHandler {
       frame: frame, view: viewFrame, screen: screen.bounds, scale: screen.scale,
       slideOver: slideOver
     )
-    animating = false
     lastHeight = height
     sink?(["animating": false, "height": height])
   }
@@ -117,8 +122,10 @@ final class KeyboardInsetsBridge: NSObject, FlutterStreamHandler {
     sink = events
     if animating {
       events(["animating": true])
-    } else if let height = lastHeight {
-      events(["animating": false, "height": height])
+    } else {
+      var event: [String: Any] = ["animating": false]
+      if let height = lastHeight { event["height"] = height }
+      events(event)
     }
     return nil
   }

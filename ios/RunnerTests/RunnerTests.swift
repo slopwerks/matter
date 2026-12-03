@@ -34,7 +34,7 @@ class RunnerTests: XCTestCase {
     bridge?.dispose()
     XCTAssertTrue(messenger.handlers.isEmpty)
     center.post(name: UIResponder.keyboardWillShowNotification, object: nil)
-    XCTAssertEqual(events, 0)
+    XCTAssertEqual(events, 1, "Only the initial non-animating snapshot is delivered")
     bridge = nil
     XCTAssertNil(retained)
 
@@ -60,6 +60,42 @@ class RunnerTests: XCTestCase {
       view: CGRect(x: 0, y: 0, width: 400, height: 700),
       screen: screen, scale: 2, slideOver: true
     ), 360)
+  }
+
+  func testKeyboardCompletionWhileViewDetachedClearsAnimatingWithoutInventingHeight() {
+    let messenger = KeyboardTestMessenger()
+    let center = NotificationCenter()
+    let controller = UIViewController()
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    window.rootViewController = controller
+    window.isHidden = false
+    controller.loadViewIfNeeded()
+    window.layoutIfNeeded()
+    let bridge = KeyboardInsetsBridge(messenger: messenger, notifications: center) { controller }
+    defer { bridge.dispose(); window.isHidden = true }
+    var events: [[String: Any]] = []
+    _ = bridge.onListen(withArguments: nil) { events.append($0 as! [String: Any]) }
+    let frame = CGRect(x: 0, y: window.screen.bounds.maxY - 180,
+                       width: window.screen.bounds.width, height: 180)
+    let info: [AnyHashable: Any] = [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: frame)]
+    center.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: info)
+    XCTAssertEqual(events.last?["animating"] as? Bool, true)
+    window.rootViewController = nil
+    controller.view.removeFromSuperview()
+    XCTAssertNil(controller.view.window)
+    center.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil, userInfo: info)
+    XCTAssertEqual(events.last?["animating"] as? Bool, false)
+    XCTAssertNil(events.last?["height"], "An unavailable window must not confirm a zero inset")
+    _ = bridge.onCancel(withArguments: nil)
+    let countBeforeReplay = events.count
+    _ = bridge.onListen(withArguments: nil) { events.append($0 as! [String: Any]) }
+    XCTAssertEqual(events.count, countBeforeReplay + 1)
+    XCTAssertEqual(events.last?["animating"] as? Bool, false)
+    XCTAssertNil(events.last?["height"])
+    window.rootViewController = controller
+    window.layoutIfNeeded()
+    center.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil, userInfo: info)
+    XCTAssertEqual(events.last?["height"] as? CGFloat, 180 * window.screen.scale)
   }
 
   func testKeyboardNotificationsPublishFinalHeightAndHideToExistingListener() {
