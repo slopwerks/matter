@@ -38,6 +38,12 @@ Audio attachment waveforms are extracted on demand from verified local files. An
 
 On native platforms, ordinary HTTP audio is downloaded to an account-scoped spool and served to the player over a random loopback URL, so playable data can arrive before the download finishes even when the origin does not support Range requests. Completed audio files are reused across track changes and app restarts in a 256 MiB LRU cache; active playback and waveform extraction pin their files. Switching accounts or signing out invalidates the old account's files and removes them once its readers exit. Encrypted audio is only published after complete download, decryption and integrity verification. Waveform extraction waits for a complete local file and never delays switching to the next track. Web retains its existing Blob preparation path.
 
+### Linux specific notes
+
+`tool/prep_appimage.sh` can construst a (mostly) standard-compliant AppDir from a finished `flutter build` run, which you can then run appimagetool against.
+
+However, dependency handling is still very fragile. All .so files generated within the bundle will be carried over, but *their* dependencies will be `ld` searched from the host system. [Flutter documentation](https://docs.flutter.dev/platform-integration/linux/building#prepare-linux-apps-for-distribution) has some tips, and some extra libraries like `{,ayatana-}appindicator` may be required depending on the environment in which the original bundle is built.
+
 ### macOS/iOS specific notes
 
 If you are building on a macOS 27 host:
