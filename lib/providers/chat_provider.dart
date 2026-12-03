@@ -611,8 +611,8 @@ class RoomUnreadOverride {
 
 bool roomHasUnread(rust.ChatRoom room, RoomUnreadOverride? local) =>
     local != null && local.appliesTo(room)
-        ? local.unread
-        : room.isMarkedUnread || room.unreadCount > 0;
+    ? local.unread
+    : room.isMarkedUnread || room.unreadCount > 0;
 
 /// Optimistic unread state tied to the exact server snapshot it supersedes.
 ///
@@ -892,6 +892,8 @@ void _invalidateSessionCollections(_ProviderAccess ref) {
   }
   ref.invalidate(roomKnockRequestsProvider);
   ref.invalidate(roomMembersProvider);
+  ref.invalidate(roomBannedMembersProvider);
+  ref.invalidate(roomPowerLevelsProvider);
   ref.invalidate(spaceDetailsProvider);
   ref.invalidate(roomUnreadOverrideProvider);
   ref.invalidate(roomAutoReadSuppressedProvider);
@@ -2410,6 +2412,20 @@ final roomKnockRequestsProvider =
       return rust.getRoomKnockRequests(roomId: roomId);
     });
 
+final roomBannedMembersProvider = FutureProvider.autoDispose
+    .family<List<rust.BannedMember>, String>((ref, roomId) async {
+      final account = ref.watch(activeUserIdProvider);
+      if (account == null || !ref.watch(sessionReadyProvider)) return [];
+      return rust.getRoomBannedMembers(roomId: roomId);
+    });
+
+final roomPowerLevelsProvider = FutureProvider.autoDispose
+    .family<rust.RoomPowerLevelsInfo?, String>((ref, roomId) async {
+      final account = ref.watch(activeUserIdProvider);
+      if (account == null || !ref.watch(sessionReadyProvider)) return null;
+      return rust.getRoomPowerLevels(roomId: roomId);
+    });
+
 /// Search rooms provider
 final searchRoomsProvider = FutureProvider.family<List<rust.ChatRoom>, String>((
   ref,
@@ -2627,6 +2643,8 @@ final syncStreamProvider =
           // invalidation.
           ref.invalidate(roomKnockRequestsProvider);
           ref.invalidate(roomMembersProvider);
+          ref.invalidate(roomBannedMembersProvider);
+          ref.invalidate(roomPowerLevelsProvider);
         }
       }
 
@@ -3053,6 +3071,8 @@ final syncStreamProvider =
                 memberKnockInvalidateTimers.remove(roomId);
                 if (disposed || !ref.mounted) return;
                 ref.invalidate(roomMembersProvider(roomId));
+                ref.invalidate(roomBannedMembersProvider(roomId));
+                ref.invalidate(roomPowerLevelsProvider(roomId));
                 ref.invalidate(spaceDetailsProvider(roomId));
                 ref.invalidate(roomKnockRequestsProvider(roomId));
               },

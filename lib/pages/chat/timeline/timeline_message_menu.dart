@@ -88,6 +88,8 @@ class TimelineMessageMenu extends StatefulWidget {
   final VoidCallback onForward;
   final VoidCallback onEdit;
   final VoidCallback onRecall;
+  final bool canRedactOther;
+  final VoidCallback? onReport;
   final bool? isPinned;
   final bool pinStateLoading;
   final VoidCallback? onPin;
@@ -110,6 +112,8 @@ class TimelineMessageMenu extends StatefulWidget {
     required this.onForward,
     required this.onEdit,
     required this.onRecall,
+    this.canRedactOther = false,
+    this.onReport,
     required this.isPinned,
     required this.pinStateLoading,
     required this.onPin,
@@ -368,10 +372,17 @@ class TimelineMessageMenuState extends State<TimelineMessageMenu> {
             label: '编辑',
             onTap: () => _select(widget.onEdit),
           ),
-        if (widget.isMe)
+        if (!widget.isMe && !isEvent && widget.onReport != null)
+          _IconTextAction(
+            icon: Icons.flag_outlined,
+            label: '举报',
+            destructive: true,
+            onTap: () => _select(widget.onReport!),
+          ),
+        if (widget.isMe || (!isEvent && widget.canRedactOther))
           _IconTextAction(
             icon: Icons.delete_outline_rounded,
-            label: '撤回',
+            label: widget.isMe ? '撤回' : '删除',
             destructive: true,
             onTap: () => _select(widget.onRecall),
           ),

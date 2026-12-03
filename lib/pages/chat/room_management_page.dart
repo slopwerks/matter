@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:clock/clock.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show PlatformInt64Util;
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'action_failure_message.dart';
 import '../../features/push/push_runtime.dart';
@@ -25,11 +27,14 @@ import '../../widgets/neu_surface.dart';
 import '../../widgets/sheets.dart';
 import '../settings/avatar_crop_editor_page.dart';
 import '../settings/timeline_event_settings_page.dart';
-import 'pinned_messages_page.dart';
 import 'material_room_member_rows.dart';
-import 'room_sticker_packs_page.dart';
+import 'pinned_messages_page.dart';
+import 'room_banned_members_page.dart';
 import 'room_metadata_patch.dart';
+import 'room_moderation_helpers.dart';
+import 'room_permissions_page.dart';
 import 'room_state_edit_tracker.dart';
+import 'room_sticker_packs_page.dart';
 
 class RoomManagementPage extends ConsumerStatefulWidget {
   final String roomId;
@@ -130,6 +135,7 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
   /// new account's list (same discipline as the space detail add-room
   /// sheet).
   BuildContext? _ignoredUsersSheetContext;
+  BuildContext? _memberActionsSheetContext;
 
   /// Failure text rendered inside the ignored-users sheet. LIVES ON THE
   /// STATE (not in the Consumer builder): a provider rebuild recreates the
@@ -213,6 +219,9 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
   /// member tiles' ignore buttons).
   final Set<String> _pendingIgnoreUserIds = {};
 
+  /// Users with a kick/ban/power-level moderation write in flight.
+  final Set<String> _pendingModerationUserIds = {};
+
   /// Set when the account switched while this page was alive: the page then
   /// shows a neutral placeholder instead of stale data, a bogus error, or a
   /// null-crash on the unloaded details.
@@ -278,6 +287,12 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
             sheetContext.mounted &&
             ModalRoute.of(sheetContext)?.isCurrent == true) {
           Navigator.of(sheetContext).pop();
+        }
+        final memberSheetContext = _memberActionsSheetContext;
+        if (memberSheetContext != null &&
+            memberSheetContext.mounted &&
+            ModalRoute.of(memberSheetContext)?.isCurrent == true) {
+          Navigator.of(memberSheetContext).pop();
         }
         // Drop the knock-hide bookkeeping: it records actions of the
         // previous account (the grace period is about who handled the
@@ -906,6 +921,8 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
     ref.invalidate(allSpaceChildrenProvider);
     ref.invalidate(searchRoomsProvider);
     ref.invalidate(roomMembersProvider(widget.roomId));
+    ref.invalidate(roomBannedMembersProvider(widget.roomId));
+    ref.invalidate(roomPowerLevelsProvider(widget.roomId));
     ref.invalidate(roomKnockRequestsProvider(widget.roomId));
   }
 
@@ -1679,6 +1696,322 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
     }
   }
 
+  Future<void> _kickOrBanMember(
+    rust.Contact member, {
+    required bool ban,
+  }) async {
+    if (!_accountActive() || _pendingModerationUserIds.contains(member.id)) {
+      return;
+    }
+    final result = await showModerationReasonDialog(
+      context,
+      title: ban ? '封禁成员' : '移出房间',
+      message: ban
+          ? '封禁后，${member.name} (${member.id}) 将被移出且无法再次加入此房间。'
+          : '确定要将 ${member.name} (${member.id}) 移出此房间吗？',
+      confirmLabel: ban ? '封禁' : '移出',
+      hint: ban ? '封禁原因（可选）' : '移出原因（可选）',
+      danger: true,
+    );
+    if (result == null || !_accountActive()) return;
+    setState(() => _pendingModerationUserIds.add(member.id));
+    try {
+      final reason = result.reason.isEmpty ? null : result.reason;
+      if (ban) {
+        await rust.banRoomMember(
+          accountUserId: _openedUserId ?? '',
+          roomId: widget.roomId,
+          userId: member.id,
+          reason: reason,
+        );
+      } else {
+        await rust.kickRoomMember(
+          accountUserId: _openedUserId ?? '',
+          roomId: widget.roomId,
+          userId: member.id,
+          reason: reason,
+        );
+      }
+      if (!_accountActive()) return;
+      _invalidateRoom();
+      _showSnackBar(ban ? '已封禁 ${member.name}' : '已移出 ${member.name}');
+      unawaited(_retryMembers());
+    } catch (error) {
+      if (!mounted || !_accountActive()) return;
+      _showActionFailure(error);
+    } finally {
+      if (mounted) {
+        setState(() => _pendingModerationUserIds.remove(member.id));
+      }
+    }
+  }
+
+  Future<void> _showMemberPowerLevelDialog(
+    rust.Contact member,
+    rust.RoomPowerLevelsInfo powerLevels,
+  ) async {
+    if (!_accountActive() || _pendingModerationUserIds.contains(member.id)) {
+      return;
+    }
+    final resolved = resolveMemberPowerLevel(
+      member.id,
+      powerLevels,
+      fallbackRole: member.roomRole,
+    );
+    final maxLevel = maxAssignablePowerLevel(powerLevels);
+    final usersDefault = powerLevels.usersDefault.toInt();
+    final presets = <({String label, int level})>[
+      (label: '普通成员 ($usersDefault)', level: usersDefault),
+      (label: '版主 (50)', level: 50),
+      (label: '管理员 (100)', level: 100),
+    ].where((p) => p.level <= maxLevel).toList();
+    var selectedLevel = resolved.level;
+    var customText = '${resolved.level}';
+    String? inputError;
+
+    final nextLevel = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AppDialogSurface(
+          title: '设置权限等级',
+          message: '${member.name} (${member.id})',
+          children: [
+            const SizedBox(height: 8),
+            for (final preset in presets)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(preset.label),
+                trailing: selectedLevel == preset.level
+                    ? Icon(Icons.check_rounded, color: dialogContext.neu.accent)
+                    : null,
+                onTap: () => Navigator.of(dialogContext).pop(preset.level),
+              ),
+            const SizedBox(height: 8),
+            if (dialogContext.isMaterial)
+              TextField(
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: '自定义权限等级 (≤ $maxLevel)',
+                  hintText: '${resolved.level}',
+                  errorText: inputError,
+                ),
+                onChanged: (value) {
+                  customText = value;
+                  if (inputError != null) {
+                    setDialogState(() => inputError = null);
+                  }
+                },
+              )
+            else ...[
+              NeuTextField(
+                hint: '自定义权限等级 (≤ $maxLevel)',
+                onChanged: (value) {
+                  customText = value;
+                  if (inputError != null) {
+                    setDialogState(() => inputError = null);
+                  }
+                },
+              ),
+              if (inputError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    inputError!,
+                    style: Theme.of(dialogContext).textTheme.bodySmall
+                        ?.copyWith(color: dialogContext.neu.error),
+                  ),
+                ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: NeuButton(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Center(child: Text('取消')),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: NeuButton(
+                    accent: true,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    onPressed: () {
+                      final parsed = int.tryParse(customText.trim());
+                      if (parsed == null) {
+                        setDialogState(() => inputError = '请输入有效整数');
+                        return;
+                      }
+                      if (parsed > maxLevel) {
+                        setDialogState(
+                          () => inputError = '不能高于当前账号权限 ($maxLevel)',
+                        );
+                        return;
+                      }
+                      Navigator.of(dialogContext).pop(parsed);
+                    },
+                    child: const Center(child: Text('确定')),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (nextLevel == null || nextLevel == resolved.level || !_accountActive()) {
+      return;
+    }
+    if (member.id == _openedUserId && nextLevel < resolved.level) {
+      if (!mounted) return;
+      final confirmed = await showNeuConfirm(
+        context,
+        title: '降低自身权限',
+        message:
+            '将自己的权限从 ${resolved.level} 降至 $nextLevel 后，你可能无法再修改房间权限或恢复原等级，确定继续吗？',
+        confirmLabel: '确认降级',
+        danger: true,
+      );
+      if (!confirmed || !_accountActive()) return;
+    }
+    setState(() => _pendingModerationUserIds.add(member.id));
+    try {
+      await rust.setMemberPowerLevel(
+        accountUserId: _openedUserId ?? '',
+        roomId: widget.roomId,
+        userId: member.id,
+        powerLevel: PlatformInt64Util.from(nextLevel),
+      );
+      if (!_accountActive()) return;
+      _invalidateRoom();
+      _showSnackBar('已更新 ${member.name} 的权限等级');
+      unawaited(_retryMembers());
+    } catch (error) {
+      if (!mounted || !_accountActive()) return;
+      _showActionFailure(error);
+    } finally {
+      if (mounted) {
+        setState(() => _pendingModerationUserIds.remove(member.id));
+      }
+    }
+  }
+
+  void _showMemberActions(
+    rust.Contact member,
+    rust.RoomPowerLevelsInfo? powerLevels,
+  ) {
+    if (!_accountActive()) return;
+    final activeUserId = ref.read(activeUserIdProvider);
+    final isCurrentUser = member.id == activeUserId;
+    final ignored = _ignoredUsers.contains(member.id);
+    final canChangeRole = canChangeTargetPowerLevel(powerLevels, member.id);
+    final canKick = canKickTarget(powerLevels, member.id);
+    final canBan = canBanTarget(powerLevels, member.id);
+    final resolved = resolveMemberPowerLevel(
+      member.id,
+      powerLevels,
+      fallbackRole: member.roomRole,
+    );
+    final roleLabel = memberPowerLevelLabel(
+      level: resolved.level,
+      isCreator: resolved.isCreator,
+      usersDefault: powerLevels?.usersDefault.toInt() ?? 0,
+      showDefaultMemberLabel: true,
+    );
+
+    showNeuSheet<void>(
+      context: context,
+      child: Builder(
+        builder: (sheetContext) {
+          _memberActionsSheetContext = sheetContext;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            member.name,
+                            style: Theme.of(sheetContext).textTheme.titleMedium,
+                          ),
+                        ),
+                        MemberRoleBadge(
+                          label: roleLabel,
+                          elevated: resolved.isCreator || resolved.level >= 100,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      member.id,
+                      style: Theme.of(sheetContext).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              const NeuSheetDivider(),
+              if (canChangeRole && powerLevels != null)
+                NeuSheetItem(
+                  icon: Icons.admin_panel_settings_outlined,
+                  label: '设置权限等级',
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_showMemberPowerLevelDialog(member, powerLevels));
+                  },
+                ),
+              if (!isCurrentUser)
+                NeuSheetItem(
+                  icon: ignored
+                      ? Icons.person_add_alt_rounded
+                      : Icons.block_rounded,
+                  label: _ignoredUsersLoadError != null
+                      ? '无法加载忽略状态'
+                      : ignored
+                      ? '取消忽略'
+                      : '忽略用户',
+                  onTap: _ignoredUsersLoadError == null
+                      ? () {
+                          Navigator.of(sheetContext).pop();
+                          unawaited(_setUserIgnored(member.id, !ignored));
+                        }
+                      : () {},
+                ),
+              if (canKick)
+                NeuSheetItem(
+                  icon: Icons.person_remove_outlined,
+                  label: '移出房间',
+                  color: sheetContext.neu.error,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_kickOrBanMember(member, ban: false));
+                  },
+                ),
+              if (canBan)
+                NeuSheetItem(
+                  icon: Icons.gavel_rounded,
+                  label: '封禁成员',
+                  color: sheetContext.neu.error,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_kickOrBanMember(member, ban: true));
+                  },
+                ),
+            ],
+          );
+        },
+      ),
+    ).whenComplete(() {
+      _memberActionsSheetContext = null;
+    });
+  }
+
   bool _isKnockHidden(String userId) {
     final handledAt = _handledKnockUserIds[userId];
     return handledAt != null &&
@@ -1792,6 +2125,40 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
     final knocksLoadError = knockRequestsAsync.hasError
         ? knockRequestsAsync.error
         : null;
+    final powerLevels = ref
+        .watch(roomPowerLevelsProvider(widget.roomId))
+        .asData
+        ?.value;
+    final bannedCount = ref
+        .watch(roomBannedMembersProvider(widget.roomId))
+        .asData
+        ?.value
+        .length;
+    final sortedMembers = List<rust.Contact>.of(_members);
+    if (powerLevels != null) {
+      sortedMembers.sort((a, b) {
+        final aPl = resolveMemberPowerLevel(
+          a.id,
+          powerLevels,
+          fallbackRole: a.roomRole,
+        );
+        final bPl = resolveMemberPowerLevel(
+          b.id,
+          powerLevels,
+          fallbackRole: b.roomRole,
+        );
+        if (aPl.isPrivileged != bPl.isPrivileged) {
+          return aPl.isPrivileged ? -1 : 1;
+        }
+        if (aPl.isCreator != bPl.isCreator) {
+          return aPl.isCreator ? -1 : 1;
+        }
+        final levelCmp = bPl.level.compareTo(aPl.level);
+        if (levelCmp != 0) return levelCmp;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    }
+    final canInvite = powerLevels?.canInvite ?? true;
     final colors = context.neu;
     final viewPaddingTop = MediaQuery.viewPaddingOf(context).top;
     final contentInset = context.isMaterial
@@ -1951,13 +2318,13 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
                         // Keep member rows lazy even in long rooms.
                         _sliverSectionCard<rust.Contact>(
                           title: _membersLoadError == null
-                              ? '成员 ${_members.length}'
+                              ? '成员 ${sortedMembers.length}'
                               : '成员',
                           action: NeuIconButton(
                             icon: Icons.person_add_alt_1_rounded,
                             size: 38,
-                            tooltip: '邀请用户',
-                            onPressed: _showInviteDialog,
+                            tooltip: canInvite ? '邀请用户' : '当前账号没有邀请权限',
+                            onPressed: canInvite ? _showInviteDialog : null,
                           ),
                           // Keep previously loaded members visible when a refresh
                           // fails; only a first load with no data at all shows the
@@ -1965,14 +2332,53 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
                           leadingRows: [
                             if (_membersLoadError != null)
                               _partialLoadErrorTile(
-                                label: _members.isEmpty
+                                label: sortedMembers.isEmpty
                                     ? '无法加载成员'
                                     : '成员刷新失败，显示缓存数据',
                                 onRetry: _retryMembers,
                               ),
                           ],
-                          rows: _members,
-                          rowBuilder: _memberTile,
+                          rows: sortedMembers,
+                          rowBuilder: (member) =>
+                              _memberTile(member, powerLevels),
+                        ),
+                        const SliverToBoxAdapter(child: SizedBox(height: 16)),
+                        SliverToBoxAdapter(
+                          child: _section(
+                            title: '治理与权限',
+                            child: Column(
+                              children: [
+                                _actionTile(
+                                  icon: Icons.admin_panel_settings_outlined,
+                                  label: '权限设置',
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => RoomPermissionsPage(
+                                        roomId: widget.roomId,
+                                        roomName:
+                                            details?.name ?? widget.roomName,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                _actionTile(
+                                  icon: Icons.gavel_rounded,
+                                  label: bannedCount == null
+                                      ? '封禁名单'
+                                      : '封禁名单 ($bannedCount)',
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => RoomBannedMembersPage(
+                                        roomId: widget.roomId,
+                                        roomName:
+                                            details?.name ?? widget.roomName,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                         if (knocksLoadError != null ||
                             knockRequests.isNotEmpty) ...[
@@ -1995,7 +2401,9 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
                           ),
                         ],
                         const SliverToBoxAdapter(child: SizedBox(height: 16)),
-                        SliverToBoxAdapter(child: RoomStickerPacksTile(roomId: widget.roomId)),
+                        SliverToBoxAdapter(
+                          child: RoomStickerPacksTile(roomId: widget.roomId),
+                        ),
                         SliverToBoxAdapter(
                           child: _section(
                             title: '通知与消息',
@@ -2342,11 +2750,34 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
                         SliverToBoxAdapter(
                           child: _section(
                             title: '危险操作',
-                            child: _actionTile(
-                              icon: Icons.exit_to_app_rounded,
-                              label: '退出房间',
-                              danger: true,
-                              onTap: _confirmLeave,
+                            child: Column(
+                              children: [
+                                _actionTile(
+                                  icon: Icons.flag_outlined,
+                                  label: '举报房间',
+                                  danger: true,
+                                  onTap: () => unawaited(
+                                    promptAndReportRoom(
+                                      context,
+                                      ref,
+                                      roomId: widget.roomId,
+                                      roomName:
+                                          details?.name ?? widget.roomName,
+                                      accountUserId: _openedUserId ?? '',
+                                      onRoomLeft: () {
+                                        _invalidateRoom();
+                                        _closeCurrentRoom();
+                                      },
+                                    ),
+                                  ),
+                                ),
+                                _actionTile(
+                                  icon: Icons.exit_to_app_rounded,
+                                  label: '退出房间',
+                                  danger: true,
+                                  onTap: _confirmLeave,
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -2434,10 +2865,33 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
     );
   }
 
-  Widget _memberTile(rust.Contact member) {
+  Widget _memberTile(
+    rust.Contact member,
+    rust.RoomPowerLevelsInfo? powerLevels,
+  ) {
     final activeUserId = ref.read(activeUserIdProvider);
     final isCurrentUser = member.id == activeUserId;
     final ignored = _ignoredUsers.contains(member.id);
+    final pending = _pendingModerationUserIds.contains(member.id);
+    final resolved = resolveMemberPowerLevel(
+      member.id,
+      powerLevels,
+      fallbackRole: member.roomRole,
+    );
+    final roleLabel = memberPowerLevelLabel(
+      level: resolved.level,
+      isCreator: resolved.isCreator,
+      usersDefault: powerLevels?.usersDefault.toInt() ?? 0,
+    );
+    final hasAnyAction =
+        !isCurrentUser || canChangeTargetPowerLevel(powerLevels, member.id);
+    final badge = roleLabel.isEmpty
+        ? null
+        : MemberRoleBadge(
+            label: roleLabel,
+            elevated: resolved.isCreator || resolved.level >= 100,
+          );
+
     if (context.isMaterial) {
       return MaterialRoomMemberRow(
         member: member,
@@ -2451,6 +2905,11 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
         onToggleIgnored: _ignoredUsersLoadError == null
             ? () => _setUserIgnored(member.id, !ignored)
             : null,
+        roleBadge: badge,
+        actionTooltip: '成员操作',
+        onMoreActions: !hasAnyAction || pending
+            ? null
+            : () => _showMemberActions(member, powerLevels),
       );
     }
     return ListTile(
@@ -2461,28 +2920,35 @@ class _RoomManagementPageState extends ConsumerState<RoomManagementPage> {
         radius: NeuRadius.content,
         url: member.avatarUrl,
       ),
-      title: Text(
-        member.name,
-        style: Theme.of(context).textTheme.bodyLarge
-            ?.copyWith(fontWeight: FontWeight.w600),
-      ),
+      title: badge == null
+          ? Text(
+              member.name,
+              style: Theme.of(context).textTheme.bodyLarge
+                  ?.copyWith(fontWeight: FontWeight.w600),
+            )
+          : Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  member.name,
+                  style: Theme.of(context).textTheme.bodyLarge
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                badge,
+              ],
+            ),
       subtitle: Text(member.id, style: Theme.of(context).textTheme.bodySmall),
-      trailing: isCurrentUser
+      trailing: !hasAnyAction
           ? null
           : NeuIconButton(
-              icon: ignored
-                  ? Icons.person_add_alt_rounded
-                  : Icons.block_rounded,
+              icon: Icons.more_horiz_rounded,
               size: 38,
-              accent: ignored,
-              tooltip: _ignoredUsersLoadError != null
-                  ? '无法加载忽略状态'
-                  : ignored
-                  ? '取消忽略'
-                  : '忽略用户',
-              onPressed: _ignoredUsersLoadError == null
-                  ? () => _setUserIgnored(member.id, !ignored)
-                  : null,
+              tooltip: '成员操作',
+              onPressed: pending
+                  ? null
+                  : () => _showMemberActions(member, powerLevels),
             ),
     );
   }

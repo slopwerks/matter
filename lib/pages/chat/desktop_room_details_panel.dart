@@ -40,6 +40,7 @@ class DesktopRoomDetailsPanel extends ConsumerWidget {
         avatarUrl: avatarUrl,
         onTimelineAction: onTimelineAction,
         onManage: () => _openRoomManagement(context),
+        onRoomLeft: onRoomLeft,
       );
     }
 

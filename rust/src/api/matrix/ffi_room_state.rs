@@ -218,6 +218,18 @@ macro_rules! declare_room_state_api {
             contacts::get_room_members(room_id).await
         }
 
+        /// Get banned members of a joined non-space room.
+        #[frb]
+        pub async fn get_room_banned_members(room_id: String) -> Result<Vec<BannedMember>, String> {
+            room_moderation::get_room_banned_members(room_id).await
+        }
+
+        /// Get power-level configuration and current-user capabilities for a room.
+        #[frb]
+        pub async fn get_room_power_levels(room_id: String) -> Result<RoomPowerLevelsInfo, String> {
+            room_moderation::get_room_power_levels(room_id).await
+        }
+
         /// Get the avatar URL for a room.
         #[frb]
         pub async fn get_room_avatar_url(room_id: String) -> Option<String> {
