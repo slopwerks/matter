@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:matter/features/storage/image_thumbnail_cache.dart';
+import 'package:matter/features/diagnostics/media_diagnostics.dart';
 
 class _Cache implements BaseCacheManager {
   final fs = MemoryFileSystem();
@@ -157,7 +158,11 @@ void main() {
           width: 128,
         );
         expect(result, same(original));
-        expect(messages.any((m) => m.contains('stage=retain_$reason')), isTrue);
+        expect(
+          messages.any((m) => m.contains('stage=retain_$reason')),
+          mediaTraceEnabled,
+        );
+        if (!mediaTraceEnabled) expect(messages, isEmpty);
         expect(messages.join(), isNot(contains(original.file.path)));
         expect(cache.writes, 0);
       },

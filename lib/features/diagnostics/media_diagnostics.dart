@@ -5,6 +5,10 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import '../../src/rust/api/matrix.dart' as rust;
 import 'diagnostic_exporter.dart' show redactLogMessage;
 
+// Opt-in per-image tracing; failures and recovery remain logged by default.
+// Enable with --dart-define=MATTER_TRACE_MEDIA=true when diagnosing loading.
+const mediaTraceEnabled = bool.fromEnvironment('MATTER_TRACE_MEDIA');
+
 final _httpUrlPattern = RegExp(
   r'''https?://[^\s<>"')}]+''',
   caseSensitive: false,
@@ -35,6 +39,7 @@ void logMediaCacheTrace({
   int? status,
   int? bytes,
 }) {
+  if (!mediaTraceEnabled) return;
   final message =
       'media_cache_trace asset=${url.hashCode.toUnsigned(32).toRadixString(16)} '
       'stage=$stage elapsed_ms=${elapsedMs ?? 0} '
@@ -49,12 +54,15 @@ void logMediaFirstFrame({
   required bool retainedPreview,
   int? width,
   int? height,
-}) => _writeMediaLog(
-  'info',
-  'media_first_frame url=${_diagnosticUrl(url)} source=${_sourceKind(url)} '
-      'elapsed_ms=$elapsedMs retained_preview=$retainedPreview '
-      'width=${width ?? 'original'} height=${height ?? 'original'}',
-);
+}) {
+  if (!mediaTraceEnabled) return;
+  _writeMediaLog(
+    'info',
+    'media_first_frame url=${_diagnosticUrl(url)} source=${_sourceKind(url)} '
+        'elapsed_ms=$elapsedMs retained_preview=$retainedPreview '
+        'width=${width ?? 'original'} height=${height ?? 'original'}',
+  );
+}
 
 void logMediaRecovery({
   required String url,

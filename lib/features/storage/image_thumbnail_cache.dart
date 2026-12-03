@@ -99,7 +99,7 @@ class ImageThumbnailCache {
     try {
       // Android decodes at the target size on a native worker. Sending only a
       // path avoids a full-size Dart decode and copying the original bytes.
-      final watch = Stopwatch()..start();
+      final watch = mediaTraceEnabled ? (Stopwatch()..start()) : null;
       final Uint8List? png;
       var reason = 'unchanged';
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -119,7 +119,7 @@ class ImageThumbnailCache {
         logMediaCacheTrace(
           url: original.originalUrl,
           stage: 'native_resize_done',
-          elapsedMs: watch.elapsedMilliseconds,
+          elapsedMs: watch?.elapsedMilliseconds,
           width: width,
           height: height,
         );
@@ -143,7 +143,7 @@ class ImageThumbnailCache {
         logMediaCacheTrace(
           url: original.originalUrl,
           stage: 'retain_$reason',
-          elapsedMs: watch.elapsedMilliseconds,
+          elapsedMs: watch?.elapsedMilliseconds,
           width: width,
           height: height,
         );

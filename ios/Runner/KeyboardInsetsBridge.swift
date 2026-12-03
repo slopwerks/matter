@@ -1,0 +1,106 @@
+import Flutter
+import UIKit
+
+/// UIKit completion, rather than a guessed pause in intermediate inset updates.
+final class KeyboardInsetsBridge: NSObject, FlutterStreamHandler {
+  private let channel: FlutterEventChannel
+  private let viewController: () -> UIViewController?
+  private let notifications: NotificationCenter
+  private var observers: [NSObjectProtocol] = []
+  private var sink: FlutterEventSink?
+  private var animating = false
+  private var lastHeight: CGFloat?
+
+  init(
+    messenger: FlutterBinaryMessenger,
+    notifications: NotificationCenter = .default,
+    viewController: @escaping () -> UIViewController?
+  ) {
+    channel = FlutterEventChannel(name: "moe.aks.matter/keyboard_insets", binaryMessenger: messenger)
+    self.viewController = viewController
+    self.notifications = notifications
+    super.init()
+    channel.setStreamHandler(self)
+    for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillShowNotification,
+                 UIResponder.keyboardWillHideNotification] {
+      observers.append(notifications.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+        guard Self.accepts(notification) else { return }
+        self?.animating = true
+        self?.lastHeight = nil
+        self?.sink?(["animating": true])
+      })
+    }
+    for name in [UIResponder.keyboardDidChangeFrameNotification, UIResponder.keyboardDidShowNotification,
+                 UIResponder.keyboardDidHideNotification] {
+      observers.append(notifications.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+        self?.settled(notification)
+      })
+    }
+  }
+
+  private func settled(_ notification: Notification) {
+    guard Self.accepts(notification),
+          let view = viewController()?.viewIfLoaded, let window = view.window else { return }
+    let hidden = notification.name == UIResponder.keyboardDidHideNotification
+    guard hidden || notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] is NSValue else { return }
+    let frame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+    let screen = window.screen
+    let viewFrame = view.convert(view.bounds, to: screen.coordinateSpace)
+    let slideOver = view.traitCollection.userInterfaceIdiom == .pad
+      && view.traitCollection.horizontalSizeClass == .compact
+      && view.traitCollection.verticalSizeClass == .regular
+    let height = hidden ? 0 : Self.inset(
+      frame: frame, view: viewFrame, screen: screen.bounds, scale: screen.scale,
+      slideOver: slideOver
+    )
+    animating = false
+    lastHeight = height
+    sink?(["animating": false, "height": height])
+  }
+
+  // Use Flutter's notification exclusions, including hide events from other apps.
+  static func accepts(_ notification: Notification) -> Bool {
+    if notification.name == UIResponder.keyboardWillHideNotification
+      || notification.name == UIResponder.keyboardDidHideNotification { return true }
+    let frame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+    if (notification.name == UIResponder.keyboardWillChangeFrameNotification
+        || notification.name == UIResponder.keyboardDidChangeFrameNotification) && frame == .zero {
+      return false
+    }
+    if frame.isEmpty { return true }
+    return notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false
+  }
+
+  // Match Flutter's docked-keyboard inset: floating keyboards do not resize it.
+  static func inset(
+    frame: CGRect, view: CGRect, screen: CGRect, scale: CGFloat, slideOver: Bool = false
+  ) -> CGFloat {
+    guard !frame.isEmpty else { return 0 }
+    var adjusted = frame
+    if slideOver && frame.maxY != screen.maxY {
+      adjusted.origin.y += max(0, screen.maxY - view.maxY)
+    }
+    guard round(adjusted.maxY) >= round(screen.maxY) else { return 0 }
+    return max(0, frame.intersection(view).height) * scale
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    sink = events
+    if animating {
+      events(["animating": true])
+    } else if let height = lastHeight {
+      events(["animating": false, "height": height])
+    }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    sink = nil
+    return nil
+  }
+
+  deinit {
+    for observer in observers { notifications.removeObserver(observer) }
+    channel.setStreamHandler(nil)
+  }
+}

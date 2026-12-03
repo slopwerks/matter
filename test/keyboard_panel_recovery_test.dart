@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -197,6 +198,7 @@ _pumpChatDetail(
   WidgetTester tester,
   _KeyboardTestRustApi api, {
   bool material = true,
+  TargetPlatform platform = TargetPlatform.android,
 }) async {
   tester.view.physicalSize = const Size(420, 820);
   tester.view.devicePixelRatio = 1.0;
@@ -261,7 +263,7 @@ _pumpChatDetail(
   final theme = neuTestTheme(
     dark: false,
     material: material,
-  ).copyWith(platform: TargetPlatform.android);
+  ).copyWith(platform: platform);
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
@@ -378,6 +380,106 @@ void main() {
           reason: 'system IME completion must not start another 180ms timeline animation',
         );
         expect(openInset - timelineInset(), closeTo(300, 0.01));
+      },
+    );
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets(
+        'confirmed zero-inset keyboard releases picker ($material, $platform)',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final host = await _pumpChatDetail(
+            tester,
+            api,
+            material: material,
+            platform: platform,
+          );
+          host.setKeyboardInset(300);
+          tester
+              .widget<MessageInput>(find.byType(MessageInput))
+              .onPanelModeChanged(InputPanelMode.keyboard);
+          await tester.pumpAndSettle();
+          tester
+              .widget<MessageInput>(find.byType(MessageInput))
+              .onPanelModeChanged(InputPanelMode.emoji);
+          host.setKeyboardInset(0);
+          await _keyboardAnimation(tester, animating: false, height: 0);
+          await tester.pumpAndSettle();
+          tester
+              .state<MessageInputState>(find.byType(MessageInput))
+              .showKeyboard();
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<MessageInput>(find.byType(MessageInput)).pickerHeight,
+            300,
+            reason: 'previous hidden completion must not finish a new opening',
+          );
+          await _keyboardAnimation(tester, animating: true);
+          await tester.pump();
+          await _keyboardAnimation(tester, animating: false, height: 0);
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<MessageInput>(find.byType(MessageInput)).pickerHeight,
+            0,
+          );
+          expect(_composerBottomOffset(tester), 0);
+        },
+      );
+    }
+    testWidgets(
+      'iOS completion releases a shorter picker handoff ($material)',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final host = await _pumpChatDetail(
+          tester,
+          api,
+          material: material,
+          platform: TargetPlatform.iOS,
+        );
+        host.setKeyboardInset(300);
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.keyboard);
+        await tester.pumpAndSettle();
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.emoji);
+        host.setKeyboardInset(0);
+        await tester.pumpAndSettle();
+        tester
+            .state<MessageInputState>(find.byType(MessageInput))
+            .showKeyboard();
+        await tester.pump();
+        await _keyboardAnimation(tester, animating: true);
+        host.setKeyboardInset(100);
+        for (var frame = 0; frame < 4; frame++) {
+          await tester.pump(const Duration(microseconds: 8333));
+        }
+        expect(
+          tester.widget<MessageInput>(find.byType(MessageInput)).pickerHeight,
+          greaterThan(0),
+        );
+        await _keyboardAnimation(tester, animating: false, height: 180);
+        await tester.pump(const Duration(microseconds: 8333));
+        expect(
+          tester.widget<MessageInput>(find.byType(MessageInput)).pickerHeight,
+          greaterThan(0),
+        );
+        host.setKeyboardInset(180);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<MessageInput>(find.byType(MessageInput)).pickerHeight,
+          0,
+        );
+        await _keyboardAnimation(tester, animating: true);
+        host.setKeyboardInset(0);
+        await _keyboardAnimation(tester, animating: false, height: 0);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<MessageInput>(find.byType(MessageInput)).panelMode,
+          InputPanelMode.none,
+        );
       },
     );
     testWidgets(

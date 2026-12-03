@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,60 @@ void main() {
     RustLib.initMock(api: api);
   });
   tearDown(RustLib.dispose);
+
+  test('per-image success diagnostics require explicit opt-in', () {
+    const tracing = bool.fromEnvironment('MATTER_TRACE_MEDIA');
+    const url =
+        'https://alice:password@matrix.example/_matrix/client/v1/media/download/server/id?token=secret';
+    final output = <String>[];
+    final previousDebugPrint = debugPrint;
+    debugPrint = (String? message, {int? wrapWidth}) {
+      if (message != null) output.add(message);
+    };
+    addTearDown(() => debugPrint = previousDebugPrint);
+
+    logMediaCacheTrace(
+      url: url,
+      stage: 'first_frame',
+      elapsedMs: 12,
+      width: 240,
+      height: 180,
+    );
+    logMediaFirstFrame(
+      url: url,
+      elapsedMs: 12,
+      retainedPreview: false,
+      width: 240,
+      height: 180,
+    );
+
+    if (tracing) {
+      expect(output.single, contains('stage=first_frame elapsed_ms=12'));
+      expect(output.single, contains('width=240 height=180'));
+      final entry = api.entries.single;
+      expect(entry.level, 'info');
+      expect(entry.tag, 'media');
+      expect(entry.message, contains('media_first_frame'));
+      expect(entry.message, contains('source=original'));
+      expect(entry.message, contains('width=240 height=180'));
+      for (final message in [...output, entry.message]) {
+        expect(message, isNot(contains('alice')));
+        expect(message, isNot(contains('password')));
+        expect(message, isNot(contains('secret')));
+      }
+    } else {
+      expect(
+        output,
+        isEmpty,
+        reason: 'normal loads must not emit cache traces',
+      );
+      expect(
+        api.entries,
+        isEmpty,
+        reason: 'normal loads must not cross the Rust log bridge',
+      );
+    }
+  });
 
   void record(Object error) => logMediaLoadFailure(
     url:

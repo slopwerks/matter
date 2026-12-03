@@ -397,6 +397,10 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
         hasSoftKeyboard && pickerIsOpen && mode == InputPanelMode.keyboard;
     _keyboardHandoffGeneration++;
     _keyboardHandoffCheckScheduled = false;
+    if (transitionToKeyboard && MediaQuery.viewInsetsOf(context).bottom <= 0) {
+      // A previous hide completion does not complete this new opening.
+      _settledKeyboardPixels = null;
+    }
     _keyboardHandoffActive =
         hasSoftKeyboard &&
         (transitionToKeyboard ||
@@ -423,7 +427,15 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   void _scheduleKeyboardHandoffCheck() {
     if (!_keyboardHandoffActive || _keyboardHandoffCheckScheduled) return;
     final inset = MediaQuery.viewInsetsOf(context).bottom;
-    if (_keepPickerDuringKeyboardOpen ? inset <= 0 : inset > 0) return;
+    final confirmedZero =
+        _nativeKeyboardInsets &&
+        !_keyboardAnimating &&
+        _settledKeyboardPixels == 0;
+    if (_keepPickerDuringKeyboardOpen
+        ? inset <= 0 && !confirmedZero
+        : inset > 0) {
+      return;
+    }
     if (_nativeKeyboardInsets) {
       final target = _settledKeyboardPixels;
       if (_keyboardAnimating ||
@@ -450,7 +462,9 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                   target == null ||
                   (current * View.of(context).devicePixelRatio - target).abs() >
                       1)) ||
-          (_keepPickerDuringKeyboardOpen ? current <= 0 : current > 0)) {
+          (_keepPickerDuringKeyboardOpen
+              ? current <= 0 && !confirmedZero
+              : current > 0)) {
         _keyboardHandoffCheckScheduled = false;
         return;
       }
@@ -485,7 +499,8 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   void initState() {
     super.initState();
     widget.onRegisterRoomDetailsHandler?.call(_handleRoomDetailsChanged);
-    if (defaultTargetPlatform == TargetPlatform.android) {
+    if (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
       _keyboardInsetsSubscription = _keyboardInsetsEvents.listen(
         (dynamic event) {
           if (!mounted || event is! Map) return;

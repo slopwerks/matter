@@ -7,6 +7,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:matter/features/storage/storage_image_cache.dart';
+import 'package:matter/features/diagnostics/media_diagnostics.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/temp_path_provider.dart';
@@ -116,7 +117,7 @@ void main() {
 
         expect(
           messages.any((m) => m.contains('stage=defer_expired_cache')),
-          isTrue,
+          mediaTraceEnabled,
         );
         expect(service.requests, 1);
         if (offline) {
@@ -133,7 +134,7 @@ void main() {
           expect(service.requests, 1);
           expect(
             messages.any((m) => m.contains('stage=preview_cache_hit')),
-            isTrue,
+            mediaTraceEnabled,
           );
         }
       },
@@ -141,27 +142,31 @@ void main() {
   }
 
   test(
-    'cold fetch logs actual HTTP, second read logs cache without HTTP',
+    'HTTP tracing is opt-in and second read uses cache without HTTP',
     () async {
       await cache.getImageFile(url).toList();
       expect(service.requests, 1);
-      expect(messages.any((m) => m.contains('stage=http_start')), isTrue);
+      expect(identical(cache.config.fileService, service), !mediaTraceEnabled);
+      expect(
+        messages.any((m) => m.contains('stage=http_start')),
+        mediaTraceEnabled,
+      );
       expect(
         messages.any(
           (m) => m.contains('stage=http_headers') && m.contains('status=200'),
         ),
-        isTrue,
+        mediaTraceEnabled,
       );
       expect(
         messages.any((m) => m.contains('stage=network_file_ready')),
-        isTrue,
+        mediaTraceEnabled,
       );
       messages.clear();
       await cache.getImageFile(url).toList();
       expect(service.requests, 1);
       expect(
         messages.any((m) => m.contains('stage=original_cache_hit')),
-        isTrue,
+        mediaTraceEnabled,
       );
       expect(messages.any((m) => m.contains('stage=http_')), isFalse);
       expect(messages.join(), isNot(contains('private-media')));
@@ -182,9 +187,10 @@ void main() {
       final responses = await cache.getImageFile(url, maxWidth: 4).toList();
       expect(responses, hasLength(1));
       expect(service.requests, 0);
+      if (!mediaTraceEnabled) expect(messages, isEmpty);
       expect(
         messages.any((m) => m.contains('stage=preview_cache_hit')),
-        isTrue,
+        mediaTraceEnabled,
       );
       expect(
         messages.any((m) => m.contains('stage=original_cache_hit')),

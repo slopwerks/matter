@@ -5,22 +5,52 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 
-/** Observes IME completion on a separate view without replacing Flutter's inset callbacks. */
-class KeyboardInsetsBridge(activity: Activity, messenger: BinaryMessenger) : EventChannel.StreamHandler {
+/** The engine owns the stream; replacing an Activity only replaces its observer. */
+class KeyboardInsetsPlugin : FlutterPlugin, ActivityAware {
+    private var bridge: KeyboardInsetsBridge? = null
+
+    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        bridge = KeyboardInsetsBridge(binding.binaryMessenger)
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        bridge?.dispose()
+        bridge = null
+    }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) { bridge?.attachHost(binding.activity) }
+    override fun onDetachedFromActivity() { bridge?.detachHost() }
+    override fun onDetachedFromActivityForConfigChanges() { onDetachedFromActivity() }
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) { onAttachedToActivity(binding) }
+}
+
+/** Observes IME completion without replacing Flutter's inset callbacks. */
+class KeyboardInsetsBridge(messenger: BinaryMessenger) : EventChannel.StreamHandler {
     private val channel = EventChannel(messenger, "moe.aks.matter/keyboard_insets")
-    private val parent = activity.window.decorView as ViewGroup
-    private val observer = View(activity)
+    private var parent: ViewGroup? = null
+    private var observer: View? = null
     private var sink: EventChannel.EventSink? = null
     private val running = mutableSetOf<WindowInsetsAnimation>()
     private var appliedInsets: WindowInsets? = null
 
-    init {
-        observer.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+    constructor(activity: Activity, messenger: BinaryMessenger) : this(messenger) { attachHost(activity) }
+
+    init { channel.setStreamHandler(this) }
+
+    fun attachHost(activity: Activity) {
+        detachHost()
+        val view = View(activity)
+        observer = view
+        parent = activity.window.decorView as ViewGroup
+        view.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
             override fun onPrepare(animation: WindowInsetsAnimation) {
-                if (animation.typeMask and WindowInsets.Type.ime() == 0) return
+                if (observer !== view || animation.typeMask and WindowInsets.Type.ime() == 0) return
                 running.add(animation)
                 sink?.success(mapOf("animating" to true))
             }
@@ -28,17 +58,31 @@ class KeyboardInsetsBridge(activity: Activity, messenger: BinaryMessenger) : Eve
             override fun onProgress(insets: WindowInsets, animations: MutableList<WindowInsetsAnimation>): WindowInsets = insets
 
             override fun onEnd(animation: WindowInsetsAnimation) {
-                if (!running.remove(animation) || running.isNotEmpty()) return
-                (appliedInsets ?: observer.rootWindowInsets)?.let(::settled)
+                if (observer !== view || !running.remove(animation) || running.isNotEmpty()) return
+                (appliedInsets ?: view.rootWindowInsets)?.let(::settled)
             }
         })
-        observer.setOnApplyWindowInsetsListener { _, insets ->
-            appliedInsets = insets
-            if (running.isEmpty()) settled(insets)
+        view.setOnApplyWindowInsetsListener { _, insets ->
+            if (observer === view) {
+                appliedInsets = insets
+                if (running.isEmpty()) settled(insets)
+            }
             insets
         }
-        parent.addView(observer, ViewGroup.LayoutParams(0, 0))
-        channel.setStreamHandler(this)
+        parent!!.addView(view, ViewGroup.LayoutParams(0, 0))
+        view.requestApplyInsets()
+    }
+
+    fun detachHost() {
+        observer?.setWindowInsetsAnimationCallback(null)
+        observer?.setOnApplyWindowInsetsListener(null)
+        observer?.let { parent?.removeView(it) }
+        observer = null
+        parent = null
+        appliedInsets = null
+        running.clear()
+        // Invalidate the previous host's final height without closing the stream.
+        sink?.success(mapOf("animating" to true))
     }
 
     private fun settled(insets: WindowInsets) {
@@ -47,7 +91,12 @@ class KeyboardInsetsBridge(activity: Activity, messenger: BinaryMessenger) : Eve
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
         sink = events
-        if (running.isNotEmpty()) sink?.success(mapOf("animating" to true))
+        val insets = appliedInsets ?: observer?.rootWindowInsets
+        if (observer == null || running.isNotEmpty() || insets == null) {
+            sink?.success(mapOf("animating" to true))
+        } else {
+            settled(insets)
+        }
     }
 
     override fun onCancel(arguments: Any?) { sink = null }
@@ -55,9 +104,6 @@ class KeyboardInsetsBridge(activity: Activity, messenger: BinaryMessenger) : Eve
     fun dispose() {
         channel.setStreamHandler(null)
         sink = null
-        observer.setWindowInsetsAnimationCallback(null)
-        observer.setOnApplyWindowInsetsListener(null)
-        parent.removeView(observer)
-        running.clear()
+        detachHost()
     }
 }

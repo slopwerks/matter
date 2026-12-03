@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
   private var pendingFileSaveResult: FlutterResult?
   private var openFileController: UIDocumentInteractionController?
   private var audioPlaybackBridge: AudioPlaybackBridge?
+  private var keyboardInsetsBridge: KeyboardInsetsBridge?
 
   override func application(
     _ application: UIApplication,
@@ -17,6 +18,11 @@ import UniformTypeIdentifiers
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MatterKeyboardInsets") {
+      keyboardInsetsBridge = KeyboardInsetsBridge(messenger: registrar.messenger()) { [weak registrar] in
+        registrar?.viewController
+      }
+    }
     audioPlaybackBridge = AudioPlaybackBridge(messenger: engineBridge.applicationRegistrar.messenger())
     let clipboard = FlutterMethodChannel(
       name: "moe.aks.matter/clipboard",

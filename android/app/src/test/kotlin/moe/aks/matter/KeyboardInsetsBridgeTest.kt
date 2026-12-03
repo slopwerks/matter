@@ -9,6 +9,11 @@ import android.view.WindowInsetsAnimation
 import android.view.animation.LinearInterpolator
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.StandardMethodCodec
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import org.robolectric.RuntimeEnvironment
 import java.lang.reflect.Proxy
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,6 +25,57 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class KeyboardInsetsBridgeTest {
+    @Test fun retainedStreamKeepsReceivingAfterHostReplacement() {
+        val handlers = mutableMapOf<String, BinaryMessenger.BinaryMessageHandler>()
+        val events = mutableListOf<Map<*, *>>()
+        val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader, arrayOf(BinaryMessenger::class.java)) { _, method, args ->
+            if (method.name == "send" && args!![1] != null) {
+                val buffer = (args[1] as java.nio.ByteBuffer).duplicate()
+                buffer.flip()
+                events.add(StandardMethodCodec.INSTANCE.decodeEnvelope(buffer) as Map<*, *>)
+            }
+            if (method.name == "setMessageHandler") {
+                val name = args!![0] as String
+                val handler = args[1] as BinaryMessenger.BinaryMessageHandler?
+                if (handler == null) handlers.remove(name) else handlers[name] = handler
+            }
+            null
+        } as BinaryMessenger
+        val first = Robolectric.buildActivity(Activity::class.java).setup()
+        val plugin = KeyboardInsetsPlugin()
+        // Unused embedding services may be null; only the real messenger is used.
+        val binding = FlutterPlugin.FlutterPluginBinding::class.java.constructors.single().newInstance(
+            RuntimeEnvironment.getApplication(), null, messenger, null, null, null, null,
+        ) as FlutterPlugin.FlutterPluginBinding
+        fun host(activity: Activity) = Proxy.newProxyInstance(
+            ActivityPluginBinding::class.java.classLoader, arrayOf(ActivityPluginBinding::class.java),
+        ) { _, method, _ -> if (method.name == "getActivity") activity else null } as ActivityPluginBinding
+        plugin.onAttachedToEngine(binding)
+        plugin.onAttachedToActivity(host(first.get()))
+        val channel = "moe.aks.matter/keyboard_insets"
+        val streamHandler = handlers[channel]!!
+        val listen = StandardMethodCodec.INSTANCE.encodeMethodCall(MethodCall("listen", null))
+        listen.flip()
+        streamHandler.onMessage(listen) {}
+        plugin.onDetachedFromActivityForConfigChanges()
+        assertTrue(handlers.containsKey("moe.aks.matter/keyboard_insets"))
+        assertEquals(true, events.last()["animating"])
+        assertTrue("Detached events must not reuse the old settled height", !events.last().containsKey("height"))
+        val second = Robolectric.buildActivity(Activity::class.java).setup()
+        plugin.onReattachedToActivityForConfigChanges(host(second.get()))
+        assertSame(streamHandler, handlers[channel])
+        val observer = (second.get().window.decorView as ViewGroup).getChildAt((second.get().window.decorView as ViewGroup).childCount - 1)
+        observer.dispatchApplyWindowInsets(WindowInsets.Builder().setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 180)).build())
+        assertEquals(false, events.last()["animating"])
+        assertEquals(180, events.last()["height"])
+        plugin.onDetachedFromActivity()
+        assertSame(streamHandler, handlers[channel])
+        plugin.onDetachedFromEngine(binding)
+        assertFalse(handlers.containsKey("moe.aks.matter/keyboard_insets"))
+        first.pause().stop().destroy()
+        second.pause().stop().destroy()
+    }
+
     @Test fun onlyImeEndPublishesFinalHeightAndDisposeRemovesObserver() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
@@ -34,6 +90,7 @@ class KeyboardInsetsBridgeTest {
             override fun error(code: String, message: String?, details: Any?) { fail(message) }
             override fun endOfStream() {}
         })
+        events.clear() // onListen synchronizes the currently applied geometry.
         val first = WindowInsetsAnimation(WindowInsets.Type.ime(), LinearInterpolator(), 200)
         val second = WindowInsetsAnimation(WindowInsets.Type.ime(), LinearInterpolator(), 200)
         observer.dispatchWindowInsetsAnimationPrepare(first)

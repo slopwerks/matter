@@ -23,7 +23,9 @@ class StorageImageCacheManager extends CacheManager with ImageCacheManager {
           maxNrOfCacheObjects: config.maxNrOfCacheObjects,
           repo: config.repo,
           fileSystem: config.fileSystem,
-          fileService: _TraceImageFileService(config.fileService),
+          fileService: mediaTraceEnabled
+              ? _TraceImageFileService(config.fileService)
+              : config.fileService,
         ),
       );
 
@@ -84,7 +86,7 @@ class StorageImageCacheManager extends CacheManager with ImageCacheManager {
     int? maxHeight,
     int? maxWidth,
   }) => _track(url, () async* {
-    final trace = Stopwatch()..start();
+    final trace = mediaTraceEnabled ? (Stopwatch()..start()) : null;
     if (maxWidth != null || maxHeight != null) {
       final cached = await _thumbnails.cached(
         this,
@@ -96,7 +98,7 @@ class StorageImageCacheManager extends CacheManager with ImageCacheManager {
         logMediaCacheTrace(
           url: url,
           stage: 'preview_cache_hit',
-          elapsedMs: trace.elapsedMilliseconds,
+          elapsedMs: trace?.elapsedMilliseconds,
           width: maxWidth,
           height: maxHeight,
         );
@@ -117,7 +119,7 @@ class StorageImageCacheManager extends CacheManager with ImageCacheManager {
           stage: response.source == FileSource.Cache
               ? 'original_cache_hit'
               : 'network_file_ready',
-          elapsedMs: trace.elapsedMilliseconds,
+          elapsedMs: trace?.elapsedMilliseconds,
           width: maxWidth,
           height: maxHeight,
         );
@@ -137,7 +139,7 @@ class StorageImageCacheManager extends CacheManager with ImageCacheManager {
           continue;
         }
         expiredOriginal = null;
-        final resizeClock = Stopwatch()..start();
+        final resizeClock = mediaTraceEnabled ? (Stopwatch()..start()) : null;
         final resized = await _thumbnails.resize(
           this,
           response,
@@ -150,7 +152,7 @@ class StorageImageCacheManager extends CacheManager with ImageCacheManager {
           stage: identical(resized, response)
               ? 'original_retained'
               : 'preview_ready',
-          elapsedMs: resizeClock.elapsedMilliseconds,
+          elapsedMs: resizeClock?.elapsedMilliseconds,
           width: maxWidth,
           height: maxHeight,
         );
