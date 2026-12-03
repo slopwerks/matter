@@ -180,6 +180,69 @@ macro_rules! declare_models_api {
             pub reason: Option<String>,
         }
 
+        /// A banned member of a room.
+        #[frb]
+        #[derive(Clone, Debug)]
+        pub struct BannedMember {
+            pub user_id: String,
+            pub display_name: String,
+            pub avatar_url: Option<String>,
+            pub reason: Option<String>,
+        }
+
+        /// Explicit power level entry for a room member.
+        #[frb]
+        #[derive(Clone, Debug)]
+        pub struct MemberPowerLevel {
+            pub user_id: String,
+            pub power_level: i64,
+        }
+
+        /// Power-level configuration and current-user capabilities for a room.
+        #[frb]
+        #[derive(Clone, Debug)]
+        pub struct RoomPowerLevelsInfo {
+            pub my_user_id: String,
+            pub my_power_level: i64,
+            pub my_is_creator: bool,
+            pub creator_ids: Vec<String>,
+            pub user_levels: Vec<MemberPowerLevel>,
+            pub users_default: i64,
+            pub events_default: i64,
+            pub state_default: i64,
+            pub invite: i64,
+            pub kick: i64,
+            pub ban: i64,
+            pub redact: i64,
+            pub room_name: i64,
+            pub room_avatar: i64,
+            pub room_topic: i64,
+            pub notifications_room: i64,
+            pub can_invite: bool,
+            pub can_kick: bool,
+            pub can_ban: bool,
+            pub can_unban: bool,
+            pub can_redact_other: bool,
+            pub can_change_power_levels: bool,
+        }
+
+        /// Partial update for a room's power-level thresholds.
+        #[frb]
+        #[derive(Clone, Debug, Default)]
+        pub struct RoomPowerLevelUpdate {
+            pub users_default: Option<i64>,
+            pub events_default: Option<i64>,
+            pub state_default: Option<i64>,
+            pub invite: Option<i64>,
+            pub kick: Option<i64>,
+            pub ban: Option<i64>,
+            pub redact: Option<i64>,
+            pub room_name: Option<i64>,
+            pub room_avatar: Option<i64>,
+            pub room_topic: Option<i64>,
+            pub notifications_room: Option<i64>,
+        }
+
         #[frb]
         #[derive(Clone, Debug)]
         pub struct VerificationDevice {

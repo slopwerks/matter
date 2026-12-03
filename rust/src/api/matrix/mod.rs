@@ -304,9 +304,13 @@ mod stickers;
 use spaces::space_child_room_id;
 mod room_directory;
 mod room_membership;
+mod room_moderation;
 use room_membership::ensure_account_matches;
 use room_membership::is_dm_by_members;
 use room_membership::joined_non_space_room;
+#[cfg(test)]
+#[path = "tests/room_moderation_tests.rs"]
+mod room_moderation_tests;
 mod ignored_users;
 mod room_knocks;
 mod room_notifications;

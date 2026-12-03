@@ -97,6 +97,87 @@ macro_rules! declare_room_operations_api {
             room_membership::invite_user_to_room(account_user_id, room_id, user_id).await
         }
 
+        /// Kick a member from a joined non-space room.
+        #[frb]
+        pub async fn kick_room_member(
+            account_user_id: String,
+            room_id: String,
+            user_id: String,
+            reason: Option<String>,
+        ) -> Result<(), String> {
+            room_moderation::kick_room_member(account_user_id, room_id, user_id, reason).await
+        }
+
+        /// Ban a user from a joined non-space room.
+        #[frb]
+        pub async fn ban_room_member(
+            account_user_id: String,
+            room_id: String,
+            user_id: String,
+            reason: Option<String>,
+        ) -> Result<(), String> {
+            room_moderation::ban_room_member(account_user_id, room_id, user_id, reason).await
+        }
+
+        /// Unban a user from a joined non-space room.
+        #[frb]
+        pub async fn unban_room_member(
+            account_user_id: String,
+            room_id: String,
+            user_id: String,
+            reason: Option<String>,
+        ) -> Result<(), String> {
+            room_moderation::unban_room_member(account_user_id, room_id, user_id, reason).await
+        }
+
+        /// Update a member's power level in a joined non-space room.
+        #[frb]
+        pub async fn set_member_power_level(
+            account_user_id: String,
+            room_id: String,
+            user_id: String,
+            power_level: i64,
+        ) -> Result<(), String> {
+            room_moderation::set_member_power_level(
+                account_user_id,
+                room_id,
+                user_id,
+                power_level,
+            )
+            .await
+        }
+
+        /// Update power-level thresholds for a joined non-space room.
+        #[frb]
+        pub async fn update_room_power_levels(
+            account_user_id: String,
+            room_id: String,
+            update: RoomPowerLevelUpdate,
+        ) -> Result<(), String> {
+            room_moderation::update_room_power_levels(account_user_id, room_id, update).await
+        }
+
+        /// Report a message event in a joined non-space room.
+        #[frb]
+        pub async fn report_message(
+            account_user_id: String,
+            room_id: String,
+            event_id: String,
+            reason: Option<String>,
+        ) -> Result<(), String> {
+            room_moderation::report_message(account_user_id, room_id, event_id, reason).await
+        }
+
+        /// Report a room as inappropriate.
+        #[frb]
+        pub async fn report_room(
+            account_user_id: String,
+            room_id: String,
+            reason: String,
+        ) -> Result<(), String> {
+            room_moderation::report_room(account_user_id, room_id, reason).await
+        }
+
         /// Update a joined non-space room's name and topic.
         #[frb]
         pub async fn update_room_details(
