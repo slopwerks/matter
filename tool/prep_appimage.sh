@@ -6,17 +6,23 @@ set -euo pipefail
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_dir"
 
-# Check that there is an existing build
-if ! test -x build/linux/x64/release/bundle ; then
-  echo "ERROR: release Linux build does not exist"
+# Default to Linux release build's usual location
+BUNDLE_DIR=${BUNDLE_DIR:-build/linux/x64/release/bundle}
+
+# Check that build exists at given path
+# FIXME: This check is... quite weak
+if ! test -f "$BUNDLE_DIR"/matter ; then
+  echo "ERROR: No Linux build found at $BUNDLE_DIR"
   echo "Build the project first with \"flutter build linux --release\""
+  echo "Or point to an existing bundle dir with the BUNDLE_DIR env variable"
   exit 1
 fi
 
 # build/ is in Gitignore so we use it for convenience
-APPIMAGE_DIR="build/linux-appimage"
+APPDIR_ROOT="build/custom/linux-appimage"
 
-rm -rf $APPIMAGE_DIR
+# Delete old AppDir
+rm -rf $APPDIR_ROOT
 
 # The executable hardcodes the data path and presets lib via an RPATH.
 # While lib paths can be diverted, data cannot. It is therefore more
@@ -24,21 +30,21 @@ rm -rf $APPIMAGE_DIR
 # symlink as needed.
 # Is this cursed? Yes.
 # Does it work? *awkward silence* I think?
-mkdir -p $APPIMAGE_DIR/opt/matter
-mkdir -p $APPIMAGE_DIR/usr/{bin,share/applications}
-cp linux/assets/matter.png $APPIMAGE_DIR/matter.png
+mkdir -p $APPDIR_ROOT/opt/matter
+mkdir -p $APPDIR_ROOT/usr/{bin,share/applications}
+cp linux/assets/matter.png $APPDIR_ROOT/matter.png
 # TODO: Figure out how to include the intermediate dependencies
-cp -a build/linux/x64/release/bundle/* $APPIMAGE_DIR/opt/matter
-cp linux/assets/moe.aks.matter.desktop $APPIMAGE_DIR/usr/share/applications/
+cp -a build/linux/x64/release/bundle/* $APPDIR_ROOT/opt/matter
+cp linux/assets/moe.aks.matter.desktop $APPDIR_ROOT/usr/share/applications/
 
-ln -s usr/bin/matter $APPIMAGE_DIR/AppRun
-ln -s usr/share/applications/moe.aks.matter.desktop $APPIMAGE_DIR/moe.aks.matter.desktop
-ln -s matter.png $APPIMAGE_DIR/.DirIcon
-ln -s ../../opt/matter/matter $APPIMAGE_DIR/usr/bin/matter
+ln -s usr/bin/matter $APPDIR_ROOT/AppRun
+ln -s usr/share/applications/moe.aks.matter.desktop $APPDIR_ROOT/moe.aks.matter.desktop
+ln -s matter.png $APPDIR_ROOT/.DirIcon
+ln -s ../../opt/matter/matter $APPDIR_ROOT/usr/bin/matter
 
 # Only prompt for now
 echo "===AppDir ready==="
-echo "To build AppImage, run: \"/path/to/appimagetool.appimage $APPIMAGE_DIR\""
+echo "To build AppImage, run: \"/path/to/appimagetool.appimage $APPDIR_ROOT\""
 
 # TODO: Maybe switch to linuxdeploy?
 # The following command now builds a running AppImage, but is running into
