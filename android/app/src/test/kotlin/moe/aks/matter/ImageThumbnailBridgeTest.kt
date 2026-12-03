@@ -4,6 +4,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Looper
+import android.app.Activity
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.StandardMethodCodec
+import java.lang.reflect.Proxy
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
 import java.io.File
 import java.util.concurrent.Executors
 import org.junit.Assert.*
@@ -93,6 +101,53 @@ class ImageThumbnailBridgeTest {
             source.recycle()
             file.delete()
         }
+    }
+
+    @Test fun nonPositiveDimensionsAreNotConvertedToOnePixel() = withImage(40, 80) { file ->
+        assertEquals("already_small", ImageThumbnailBridge.resizeResult(file, 0, -1)["reason"])
+        val bytes = ImageThumbnailBridge.resize(file, 0, 20)!!
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        assertEquals(10, bitmap.width)
+        assertEquals(20, bitmap.height)
+        bitmap.recycle()
+    }
+
+    @Test fun engineOwnsThumbnailHandlerAcrossOverlappingHosts() {
+        val handlers = mutableMapOf<String, BinaryMessenger.BinaryMessageHandler>()
+        val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader, arrayOf(BinaryMessenger::class.java)) { _, method, args ->
+            if (method.name == "setMessageHandler") {
+                val name = args!![0] as String
+                val handler = args[1] as BinaryMessenger.BinaryMessageHandler?
+                if (handler == null) handlers.remove(name) else handlers[name] = handler
+            }
+            null
+        } as BinaryMessenger
+        val binding = FlutterPlugin.FlutterPluginBinding::class.java.constructors.single().newInstance(
+            RuntimeEnvironment.getApplication(), null, messenger, null, null, null, null,
+        ) as FlutterPlugin.FlutterPluginBinding
+        val plugin = ImageThumbnailPlugin()
+        plugin.onAttachedToEngine(binding)
+        val channel = "moe.aks.matter/image_thumbnail"
+        val handler = handlers[channel]!!
+        val first = Robolectric.buildActivity(Activity::class.java).setup()
+        val second = Robolectric.buildActivity(Activity::class.java).setup()
+        first.pause().stop().destroy()
+        assertSame(handler, handlers[channel])
+        withImage(40, 80) { file ->
+            val message = StandardMethodCodec.INSTANCE.encodeMethodCall(MethodCall("resize", mapOf("path" to file.path, "width" to 20)))
+            message.flip()
+            var reply: Map<*, *>? = null
+            handler.onMessage(message) { buffer ->
+                val result = buffer!!.duplicate()
+                result.flip()
+                reply = StandardMethodCodec.INSTANCE.decodeEnvelope(result) as Map<*, *>
+            }
+            assertEquals("generated", reply!!["reason"])
+        }
+        second.pause().stop().destroy()
+        assertSame(handler, handlers[channel])
+        plugin.onDetachedFromEngine(binding)
+        assertFalse(handlers.containsKey(channel))
     }
 
     @Test fun heightLimitAndNoUpscale() = withImage(40, 80) { file ->

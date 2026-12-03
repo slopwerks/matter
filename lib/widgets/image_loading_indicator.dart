@@ -31,12 +31,10 @@ class _ImageLoadingIndicatorState extends State<ImageLoadingIndicator>
   }
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    child: SizedBox.square(
-      dimension: 36,
-      child: CustomPaint(
-        painter: _LoadingArc(_animation, widget.color, widget.strokeWidth),
-      ),
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 36,
+    child: CustomPaint(
+      painter: _LoadingArc(_animation, widget.color, widget.strokeWidth),
     ),
   );
 }

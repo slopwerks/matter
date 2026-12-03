@@ -1,6 +1,8 @@
 package moe.aks.matter
 
 import android.app.Activity
+import android.content.res.Configuration
+import android.provider.Settings
 import android.graphics.Insets
 import android.view.View
 import android.view.ViewGroup
@@ -74,6 +76,50 @@ class KeyboardInsetsBridgeTest {
         assertFalse(handlers.containsKey("moe.aks.matter/keyboard_insets"))
         first.pause().stop().destroy()
         second.pause().stop().destroy()
+    }
+
+    @Test fun physicalKeyboardQueryRequiresHardwareAndDisabledSoftIme() {
+        val handlers = mutableMapOf<String, BinaryMessenger.BinaryMessageHandler>()
+        val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader, arrayOf(BinaryMessenger::class.java)) { _, method, args ->
+            if (method.name == "setMessageHandler") {
+                val name = args!![0] as String
+                val handler = args[1] as BinaryMessenger.BinaryMessageHandler?
+                if (handler == null) handlers.remove(name) else handlers[name] = handler
+            }
+            null
+        } as BinaryMessenger
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val bridge = KeyboardInsetsBridge(activity, messenger)
+        val channel = "moe.aks.matter/keyboard_state"
+        fun suppressed(): Boolean {
+            val call = StandardMethodCodec.INSTANCE.encodeMethodCall(MethodCall("isSoftKeyboardSuppressed", null))
+            call.flip()
+            var value: Boolean? = null
+            handlers[channel]!!.onMessage(call) { buffer ->
+                val result = buffer!!.duplicate()
+                result.flip()
+                value = StandardMethodCodec.INSTANCE.decodeEnvelope(result) as Boolean
+            }
+            return value!!
+        }
+        val config = Configuration(activity.resources.configuration)
+        fun configure(keyboard: Int, hidden: Int) {
+            config.keyboard = keyboard
+            config.hardKeyboardHidden = hidden
+            @Suppress("DEPRECATION")
+            activity.resources.updateConfiguration(config, activity.resources.displayMetrics)
+        }
+        configure(Configuration.KEYBOARD_NOKEYS, Configuration.HARDKEYBOARDHIDDEN_YES)
+        Settings.Secure.putInt(activity.contentResolver, "show_ime_with_hard_keyboard", 0)
+        assertFalse(suppressed())
+        configure(Configuration.KEYBOARD_QWERTY, Configuration.HARDKEYBOARDHIDDEN_NO)
+        assertTrue(suppressed())
+        Settings.Secure.putInt(activity.contentResolver, "show_ime_with_hard_keyboard", 1)
+        assertFalse(suppressed())
+        bridge.dispose()
+        assertFalse(handlers.containsKey(channel))
+        controller.pause().stop().destroy()
     }
 
     @Test fun onlyImeEndPublishesFinalHeightAndDisposeRemovesObserver() {

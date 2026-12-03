@@ -20,6 +20,7 @@ import '../../features/audio/audio_player_panel.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
 import '../../providers/connection_provider.dart';
+import '../../providers/keyboard_insets_provider.dart';
 import '../../providers/chat_visual_settings_provider.dart';
 import '../../providers/timeline_event_settings_provider.dart';
 import '../../providers/message_cache_persistence.dart';
@@ -72,10 +73,6 @@ import 'material_unread_pill.dart';
 import 'action_failure_message.dart';
 
 export '../../widgets/chat_route_scope.dart' show chatRouteObserver;
-
-final _keyboardInsetsEvents = const EventChannel(
-  'moe.aks.matter/keyboard_insets',
-).receiveBroadcastStream();
 
 class ChatDetailPage extends ConsumerStatefulWidget {
   final String roomId;
@@ -269,7 +266,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
   bool _keyboardHandoffActive = false;
   int _keyboardHandoffGeneration = 0;
   bool _keyboardHandoffCheckScheduled = false;
-  StreamSubscription<dynamic>? _keyboardInsetsSubscription;
+  ProviderSubscription<AsyncValue<dynamic>>? _keyboardInsetsSubscription;
   bool _nativeKeyboardInsets = false;
   bool _keyboardAnimating = false;
   double? _settledKeyboardPixels;
@@ -422,6 +419,35 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
       }
       _inputPanelMode = mode;
     });
+    if (transitionToKeyboard &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        MediaQuery.viewInsetsOf(context).bottom <= 0) {
+      unawaited(_checkHardwareKeyboard(_keyboardHandoffGeneration));
+    }
+  }
+
+  Future<void> _checkHardwareKeyboard(int generation) async {
+    try {
+      final suppressed = await const MethodChannel(
+        'moe.aks.matter/keyboard_state',
+      ).invokeMethod<bool>('isSoftKeyboardSuppressed');
+      if (!mounted ||
+          generation != _keyboardHandoffGeneration ||
+          suppressed != true ||
+          MediaQuery.viewInsetsOf(context).bottom > 0) {
+        return;
+      }
+      setState(() {
+        _keepPickerDuringKeyboardOpen = false;
+        _transitionPickerBaselineHeight = 0;
+        _keyboardHandoffActive = false;
+        _keyboardHandoffCheckScheduled = false;
+      });
+    } on MissingPluginException {
+      // Platforms without this Android capability use native IME completion.
+    } on PlatformException {
+      // A failed capability query is not evidence that the IME is suppressed.
+    }
   }
 
   void _scheduleKeyboardHandoffCheck() {
@@ -463,7 +489,10 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                   (current * View.of(context).devicePixelRatio - target).abs() >
                       1)) ||
           (_keepPickerDuringKeyboardOpen
-              ? current <= 0 && !confirmedZero
+              ? current <= 0 &&
+                    !(_nativeKeyboardInsets &&
+                        !_keyboardAnimating &&
+                        _settledKeyboardPixels == 0)
               : current > 0)) {
         _keyboardHandoffCheckScheduled = false;
         return;
@@ -501,19 +530,23 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     widget.onRegisterRoomDetailsHandler?.call(_handleRoomDetailsChanged);
     if (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS) {
-      _keyboardInsetsSubscription = _keyboardInsetsEvents.listen(
-        (dynamic event) {
-          if (!mounted || event is! Map) return;
-          setState(() {
-            _nativeKeyboardInsets = true;
-            _keyboardAnimating = event['animating'] == true;
-            _settledKeyboardPixels = (event['height'] as num?)?.toDouble();
-          });
-        },
-        onError: (Object error) {
-          if (mounted) setState(() => _nativeKeyboardInsets = false);
-        },
-      );
+      _keyboardInsetsSubscription = ref.listenManual(keyboardInsetsProvider, (
+        _,
+        next,
+      ) {
+        if (!mounted) return;
+        if (next.hasError) {
+          setState(() => _nativeKeyboardInsets = false);
+          return;
+        }
+        final event = next.asData?.value;
+        if (event is! Map) return;
+        setState(() {
+          _nativeKeyboardInsets = true;
+          _keyboardAnimating = event['animating'] == true;
+          _settledKeyboardPixels = (event['height'] as num?)?.toDouble();
+        });
+      }, fireImmediately: true);
     }
     WidgetsBinding.instance.addObserver(this);
     _roomName = widget.roomName;
@@ -1567,7 +1600,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
     _pickerResizeTimer?.cancel();
     _pickerExtent.dispose();
     _timelineBottomInset.dispose();
-    _keyboardInsetsSubscription?.cancel();
+    _keyboardInsetsSubscription?.close();
     _sentNoticeTimer?.cancel();
     _forwardNoticeTimer?.cancel();
     _jumpHighlight.dispose();

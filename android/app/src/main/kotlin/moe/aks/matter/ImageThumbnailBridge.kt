@@ -2,12 +2,27 @@ package moe.aks.matter
 
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** Engine-scoped: replacing an Activity must not unregister the shared channel. */
+class ImageThumbnailPlugin : FlutterPlugin {
+    private var bridge: ImageThumbnailBridge? = null
+
+    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        bridge = ImageThumbnailBridge(binding.binaryMessenger)
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        bridge?.dispose()
+        bridge = null
+    }
+}
 
 /** A serial platform task queue keeps image work off both UI and Flutter raster threads. */
 class ImageThumbnailBridge(messenger: BinaryMessenger) {
@@ -56,7 +71,7 @@ class ImageThumbnailBridge(messenger: BinaryMessenger) {
             resizeResult(file, width, height)["bytes"] as? ByteArray
 
         fun resizeResult(file: File, width: Int?, height: Int?): Map<String, Any> = try {
-            resizeChecked(file, width, height)
+            resizeChecked(file, width?.takeIf { it > 0 }, height?.takeIf { it > 0 })
         } catch (_: Exception) {
             mapOf("reason" to "decode_failed")
         }

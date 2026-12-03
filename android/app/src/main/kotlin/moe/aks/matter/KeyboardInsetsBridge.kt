@@ -1,6 +1,8 @@
 package moe.aks.matter
 
 import android.app.Activity
+import android.content.res.Configuration
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -10,6 +12,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
 
 /** The engine owns the stream; replacing an Activity only replaces its observer. */
 class KeyboardInsetsPlugin : FlutterPlugin, ActivityAware {
@@ -33,6 +36,7 @@ class KeyboardInsetsPlugin : FlutterPlugin, ActivityAware {
 /** Observes IME completion without replacing Flutter's inset callbacks. */
 class KeyboardInsetsBridge(messenger: BinaryMessenger) : EventChannel.StreamHandler {
     private val channel = EventChannel(messenger, "moe.aks.matter/keyboard_insets")
+    private val stateChannel = MethodChannel(messenger, "moe.aks.matter/keyboard_state")
     private var parent: ViewGroup? = null
     private var observer: View? = null
     private var sink: EventChannel.EventSink? = null
@@ -41,7 +45,21 @@ class KeyboardInsetsBridge(messenger: BinaryMessenger) : EventChannel.StreamHand
 
     constructor(activity: Activity, messenger: BinaryMessenger) : this(messenger) { attachHost(activity) }
 
-    init { channel.setStreamHandler(this) }
+    init {
+        channel.setStreamHandler(this)
+        stateChannel.setMethodCallHandler { call, result ->
+            if (call.method == "isSoftKeyboardSuppressed") {
+                val context = observer?.context
+                val config = context?.resources?.configuration
+                result.success(config != null &&
+                    config.keyboard != Configuration.KEYBOARD_NOKEYS &&
+                    config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO &&
+                    Settings.Secure.getInt(context.contentResolver, "show_ime_with_hard_keyboard", 0) == 0)
+            } else {
+                result.notImplemented()
+            }
+        }
+    }
 
     fun attachHost(activity: Activity) {
         detachHost()
@@ -103,6 +121,7 @@ class KeyboardInsetsBridge(messenger: BinaryMessenger) : EventChannel.StreamHand
 
     fun dispose() {
         channel.setStreamHandler(null)
+        stateChannel.setMethodCallHandler(null)
         sink = null
         detachHost()
     }

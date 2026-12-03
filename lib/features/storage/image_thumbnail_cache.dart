@@ -7,6 +7,9 @@ import 'package:image/image.dart' as img;
 
 import '../diagnostics/media_diagnostics.dart';
 
+String imageThumbnailCacheKey(String key, int? width, int? height) =>
+    'preview_v1_${width ?? 0}x${height ?? 0}_$key';
+
 /// Disk thumbnails are generated once, with one conversion active at a time.
 /// Downloads stay concurrent; only codec/PNG work joins this queue.
 class ImageThumbnailCache {
@@ -25,16 +28,15 @@ class ImageThumbnailCache {
   final _pending = <String, Future<FileInfo>>{};
   final _unchanged = <String, FileInfo>{};
 
-  String _key(String key, int? width, int? height) =>
-      'preview_v1_${width ?? 0}x${height ?? 0}_$key';
-
   Future<FileInfo?> cached(
     BaseCacheManager cache,
     String key,
     int? width,
     int? height,
   ) async {
-    final file = await cache.getFileFromCache(_key(key, width, height));
+    final file = await cache.getFileFromCache(
+      imageThumbnailCacheKey(key, width, height),
+    );
     return file != null && file.validTill.isAfter(DateTime.now()) ? file : null;
   }
 
@@ -45,7 +47,7 @@ class ImageThumbnailCache {
     int? width,
     int? height,
   }) {
-    final resizedKey = _key(key, width, height);
+    final resizedKey = imageThumbnailCacheKey(key, width, height);
     return _pending.putIfAbsent(
       resizedKey,
       () =>

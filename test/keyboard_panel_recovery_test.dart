@@ -382,6 +382,48 @@ void main() {
         expect(openInset - timelineInset(), closeTo(300, 0.01));
       },
     );
+    testWidgets(
+      'physical keyboard releases picker without IME events ($material)',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        const channel = MethodChannel('moe.aks.matter/keyboard_state');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (_) async => true,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+        final host = await _pumpChatDetail(tester, api, material: material);
+        host.setKeyboardInset(300);
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.keyboard);
+        await tester.pumpAndSettle();
+        tester
+            .widget<MessageInput>(find.byType(MessageInput))
+            .onPanelModeChanged(InputPanelMode.emoji);
+        host.setKeyboardInset(0);
+        await tester.pumpAndSettle();
+        tester
+            .state<MessageInputState>(find.byType(MessageInput))
+            .showKeyboard();
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<MessageInput>(find.byType(MessageInput)).pickerHeight,
+          0,
+        );
+        expect(_composerBottomOffset(tester), 0);
+        expect(
+          tester.widget<MessageInput>(find.byType(MessageInput)).panelMode,
+          InputPanelMode.keyboard,
+        );
+      },
+    );
     for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
       testWidgets(
         'confirmed zero-inset keyboard releases picker ($material, $platform)',

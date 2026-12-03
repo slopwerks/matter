@@ -7,6 +7,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:matter/features/storage/storage_image_cache.dart';
+import 'package:matter/features/cache/media_decode_recovery.dart';
 import 'package:matter/features/diagnostics/media_diagnostics.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -85,6 +86,27 @@ void main() {
   tearDown(() async {
     await cache.dispose();
     await root.delete(recursive: true);
+  });
+
+  test('decode recovery evicts a corrupt local preview and displays regenerated pixels', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final preview = (await cache.getImageFile(url, maxWidth: 4).toList())
+        .whereType<FileInfo>()
+        .single;
+    await preview.file.writeAsBytes([0, 1, 2, 3]);
+    expect(img.decodeImage(await preview.file.readAsBytes()), isNull);
+    await recoverMediaDecodeCache(
+      manager: cache,
+      url: url,
+      cacheKey: null,
+      width: 4,
+      height: null,
+    );
+    final recovered = (await cache.getImageFile(url, maxWidth: 4).toList())
+        .whereType<FileInfo>()
+        .single;
+    expect(img.decodeImage(await recovered.file.readAsBytes())?.width, 4);
   });
 
   for (final offline in [false, true]) {
