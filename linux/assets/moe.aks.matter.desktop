@@ -5,6 +5,6 @@ Exec=matter
 Terminal=false
 Type=Application
 StartupWMClass=moe.aks.matter
-Icon=matter
+Icon=moe.aks.matter
 Categories=Network;InstantMessaging;
 SingleMainWindow=true

@@ -32,7 +32,7 @@ rm -rf $APPDIR_ROOT
 # Does it work? *awkward silence* I think?
 mkdir -p $APPDIR_ROOT/opt/matter
 mkdir -p $APPDIR_ROOT/usr/{bin,share/{applications,metainfo}}
-cp linux/assets/matter.png $APPDIR_ROOT/matter.png
+cp linux/assets/matter.png $APPDIR_ROOT/moe.aks.matter.png
 # TODO: Figure out how to include the intermediate dependencies
 cp -a build/linux/x64/release/bundle/* $APPDIR_ROOT/opt/matter
 # build/ folder seems to have all .so files at 644.
@@ -40,7 +40,7 @@ cp -a build/linux/x64/release/bundle/* $APPDIR_ROOT/opt/matter
 chmod +x $APPDIR_ROOT/opt/matter/lib/*.so
 cp linux/assets/moe.aks.matter.desktop $APPDIR_ROOT/usr/share/applications/
 # https://www.freedesktop.org/software/appstream/docs/chap-Metadata.html#spec-component-location
-# Both metainfo.xml and appdata.xml are acceptable, but appimagetool only supports the latter.
+# Both .metainfo.xml and .appdata.xml are acceptable, but appimagetool only supports the latter.
 cp linux/assets/moe.aks.matter.metainfo.xml $APPDIR_ROOT/usr/share/metainfo/moe.aks.matter.appdata.xml
 
 ln -s usr/bin/matter $APPDIR_ROOT/AppRun
