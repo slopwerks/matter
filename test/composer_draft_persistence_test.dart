@@ -66,6 +66,7 @@ class _SlowStorage extends FlutterSecureStorage {
 class _FailingStorage extends FlutterSecureStorage {
   bool failWrites = false;
   bool failDeletes = false;
+  bool failReads = false;
   int writes = 0;
   int deletes = 0;
 
@@ -83,6 +84,26 @@ class _FailingStorage extends FlutterSecureStorage {
     writes++;
     if (failWrites) throw StateError('temporarily locked');
     await super.write(key: key, value: value);
+  }
+
+  @override
+  Future<Map<String, String>> readAll({
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WindowsOptions? wOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+  }) async {
+    if (failReads) throw StateError('temporarily unreadable');
+    return super.readAll(
+      iOptions: iOptions,
+      aOptions: aOptions,
+      lOptions: lOptions,
+      wOptions: wOptions,
+      webOptions: webOptions,
+      mOptions: mOptions,
+    );
   }
 
   @override
@@ -318,6 +339,30 @@ void main() {
   );
 
   test(
+    'account removal clears known drafts when secure storage is unreadable',
+    () async {
+      final storage = _FailingStorage();
+      final store = ComposerDraftStore(storage: storage);
+      store.write(_alice.userId, _alice.roomId, 'text', 'remove me');
+      expect(await store.flush(), isTrue);
+      storage.failReads = true;
+      await store.clearForUser(_alice.userId);
+      await store.clearAll();
+      expect(storage.deletes, 1);
+    },
+  );
+
+  test('clearing all ignores malformed draft keys', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'composer_draft_v1:%ZZ:!room%3Aexample.org': '{"text":"bad key"}',
+    });
+    final store = ComposerDraftStore();
+    await store.initialize();
+    await store.clearAll();
+    expect(await const FlutterSecureStorage().readAll(), isEmpty);
+  });
+
+  test(
     'failed deletion retries and does not resurrect consumed text',
     () async {
       final storage = _FailingStorage();
@@ -381,6 +426,9 @@ void main() {
       oldEditing.value = _message;
       expect(oldDraft.mounted, isFalse);
       expect(newDraft.mounted, isTrue);
+      expect(oldDraft.value, 'old');
+      expect(oldEdit.value, isNull);
+      expect(oldEditing.value, isNull);
       expect(container.read(messageDraftProvider(_alice)), 'new session');
       expect(container.read(editingDraftProvider(_alice)), isNull);
       expect(container.read(editingMessageProvider(_alice)), isNull);
@@ -504,10 +552,64 @@ void main() {
     await storage.started.future;
     store.write(_alice.userId, _alice.roomId, 'text', 'new snapshot');
     storage.release.complete();
-    expect(await firstFlush, isFalse);
+    expect(await firstFlush, isTrue);
     expect(await store.flush(), isTrue);
     final restored = ComposerDraftStore();
     await restored.initialize();
     expect(restored.read(_alice.userId, _alice.roomId, 'text'), 'new snapshot');
   });
+
+  test(
+    'edit restoration persists only the fields needed to resume editing',
+    () async {
+      final store = ComposerDraftStore();
+      final first = containerFor(store);
+      first
+          .read(editingMessageProvider(_alice).notifier)
+          .value = rust.ChatMessage(
+        id: _message.id,
+        senderId: _message.senderId,
+        senderName: _message.senderName,
+        content: 'Original',
+        formattedBody: '<b>Original</b>',
+        mentionedUserIds: const ['@bob:example.org'],
+        mentionsRoom: true,
+        timestamp: _message.timestamp,
+        isMe: true,
+        msgType: rust.MessageType.text,
+        isEdited: true,
+        editHistory: List.filled(200, 'large edit history'),
+        reactions: List.generate(
+          200,
+          (index) => rust.Reaction(
+            key: 'reaction-$index',
+            senders: const ['@bob:example.org'],
+          ),
+        ),
+        readers: List.generate(
+          200,
+          (index) => rust.MessageReader(
+            userId: '@reader-$index:example.org',
+            displayName: 'Reader $index',
+          ),
+        ),
+        totalMembers: 400,
+      );
+      await store.flush();
+      final values = await const FlutterSecureStorage().readAll();
+      final raw = values.values.single;
+      expect(raw, isNot(contains('large edit history')));
+      expect(raw, isNot(contains('reaction-')));
+      expect(raw, isNot(contains('Reader 0')));
+      final restoredStore = ComposerDraftStore();
+      await restoredStore.initialize();
+      final restored = containerFor(restoredStore);
+      final message = restored.read(editingMessageProvider(_alice));
+      expect(message?.id, _message.id);
+      expect(message?.content, 'Original');
+      expect(message?.formattedBody, '<b>Original</b>');
+      expect(message?.mentionedUserIds, const ['@bob:example.org']);
+      expect(message?.mentionsRoom, isTrue);
+    },
+  );
 }

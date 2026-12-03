@@ -1653,14 +1653,32 @@ final editingMessageProvider =
         key,
         'editingMessage',
         decode: (value) {
-          final message = chatMessageFromMap(value as Map<String, dynamic>);
+          final message = chatMessageFromMap(
+            Map<String, dynamic>.from(value as Map),
+          );
           return message.id.isNotEmpty &&
                   message.isMe &&
                   message.senderId == key.userId
               ? message
               : null;
         },
-        encode: (value) => value == null ? null : chatMessageToMap(value),
+        encode: (value) => value == null
+            ? null
+            : {
+                'id': value.id,
+                'senderId': value.senderId,
+                'senderName': value.senderName,
+                'content': value.content,
+                'formattedBody': value.formattedBody,
+                'caption': value.caption,
+                'captionFormattedBody': value.captionFormattedBody,
+                'sharedCaption': value.sharedCaption,
+                'mentionedUserIds': value.mentionedUserIds,
+                'mentionsRoom': value.mentionsRoom,
+                'timestamp': value.timestamp,
+                'isMe': value.isMe,
+                'msgType': value.msgType.name,
+              },
       ),
     );
 

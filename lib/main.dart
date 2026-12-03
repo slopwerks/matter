@@ -127,7 +127,6 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: [
-        composerDraftStoreProvider.overrideWithValue(composerDraftStore),
         if (!hasSessions)
           sessionReadyProvider.overrideWith(() => MutableState(true)),
         if (credentialStoreFailure != null)

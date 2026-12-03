@@ -9,22 +9,26 @@ MutableState<T> captureComposerState<T>(MutableState<T> state) =>
 
 class _ComposerStateHandle<T> extends MutableState<T> {
   _ComposerStateHandle(this.owner, this.store, this.generation)
-    : super(owner.value);
+    : _lastValue = owner.value,
+      super(owner.value);
 
   final PersistentComposerState<T> owner;
   final ComposerDraftStore store;
   final int generation;
+  T _lastValue;
 
   @override
   bool get mounted =>
       owner.mounted && store.acceptsGeneration(owner.key.userId, generation);
 
   @override
-  T get value => owner.value;
+  T get value => mounted ? owner.value : _lastValue;
 
   @override
   set value(T value) {
-    if (mounted) owner.value = value;
+    if (!mounted) return;
+    _lastValue = value;
+    owner.value = value;
   }
 }
 

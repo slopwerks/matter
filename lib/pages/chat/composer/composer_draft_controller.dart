@@ -94,7 +94,7 @@ class ComposerDraftController {
   }
 
   void saveText() {
-    if (!_draftState.mounted) return;
+    if (_disposed || !_draftState.mounted) return;
     final editing = ref.read(editingMessageProvider(draftKey));
     if (editing == null) {
       _draftState.value = textController.text;
@@ -151,6 +151,7 @@ class ComposerDraftController {
     // Capture the surviving notifier before awaits: the WidgetRef may be
     // disposed while a full-screen composer keeps updating the edit draft.
     final editDraftState = _editDraftState;
+    if (_disposed || !editDraftState.mounted) return;
     var pending = editDraftState.value;
     String? source;
     try {
@@ -185,10 +186,13 @@ class ComposerDraftController {
     if (_disposed || !editDraftState.mounted || _lastEditingId != editing.id) {
       return;
     }
-    textController.text = source ?? editing.content;
-    textController.selection = TextSelection.collapsed(
-      offset: textController.text.length,
+    final text = source ?? editing.content;
+    textController.removeListener(onTextChanged);
+    textController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
     );
+    textController.addListener(onTextChanged);
     if (_sourceLoadingId == editing.id) _sourceLoadingId = null;
     onTextRestored();
   }

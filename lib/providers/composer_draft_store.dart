@@ -7,10 +7,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 final composerDraftStore = ComposerDraftStore();
 
-final composerDraftStoreProvider = Provider((ref) {
-  final store = ComposerDraftStore();
-  ref.onDispose(store.dispose);
-  return store;
+final composerDraftStoreProvider = Provider<ComposerDraftStore>((ref) {
+  // The store is process-wide because account removal touches it outside the
+  // provider graph. Containers still flush pending typing on teardown.
+  ref.onDispose(() => unawaited(composerDraftStore.flush()));
+  return composerDraftStore;
 });
 
 class ComposerDraftStore {
@@ -39,6 +40,7 @@ class ComposerDraftStore {
   int _revision = 0;
   Future<void>? _writing;
   Timer? _writeTimer;
+  bool _disposed = false;
 
   String _userPrefix(String userId) =>
       '$_prefix${Uri.encodeComponent(userId)}:';
@@ -66,7 +68,8 @@ class ComposerDraftStore {
       : _entries[_key(userId, roomId)]?[field];
 
   void write(String userId, String roomId, String field, Object? value) {
-    if (_removedUsers.contains(userId) ||
+    if (_disposed ||
+        _removedUsers.contains(userId) ||
         userId.isEmpty ||
         userId == 'anonymous') {
       return;
@@ -114,18 +117,27 @@ class ComposerDraftStore {
     while (_writing != null) {
       await _writing;
     }
-    if (_pending.isNotEmpty) {
+    while (_pending.isNotEmpty) {
+      final before = Map.of(_pending);
       final writing = _writing = _drain();
       try {
         await writing;
       } finally {
         _writing = null;
       }
+      if (_pending.isEmpty) break;
+      final progressed = before.entries.any(
+        (entry) =>
+            !_pending.containsKey(entry.key) ||
+            _pending[entry.key] != entry.value,
+      );
+      if (!progressed) return false;
     }
-    return _pending.isEmpty;
+    return true;
   }
 
   void dispose() {
+    _disposed = true;
     unawaited(flush());
   }
 
@@ -145,32 +157,57 @@ class ComposerDraftStore {
   }
 
   Future<void> clearForUser(String userId) async {
-    forgetUser(userId);
     final prefix = _userPrefix(userId);
+    final keys = {
+      ..._entries.keys.where((key) => key.startsWith(prefix)),
+      ...await _storedKeysWithPrefix(prefix),
+    };
+    forgetUser(userId);
     await flush();
-    final values = await _storage.readAll();
-    for (final key
-        in values.keys.where((key) => key.startsWith(prefix)).toList()) {
-      await _storage.delete(key: key);
-    }
+    await _deleteKeys(keys);
   }
 
   Future<void> clearAll() async {
-    for (final userId in _generations.keys.toList()) {
-      forgetUser(userId);
-    }
+    final keys = {..._entries.keys, ...await _storedKeysWithPrefix(_prefix)};
+    final users = {..._generations.keys};
     for (final key in _entries.keys) {
-      _removedUsers.add(
-        Uri.decodeComponent(key.substring(_prefix.length).split(':').first),
-      );
+      final encoded = key.substring(_prefix.length).split(':').first;
+      try {
+        users.add(Uri.decodeComponent(encoded));
+      } catch (error) {
+        debugPrint('Ignoring malformed composer draft key: $error');
+      }
+    }
+    for (final userId in users) {
+      forgetUser(userId);
     }
     _entries.clear();
     _pending.clear();
     await flush();
-    final values = await _storage.readAll();
-    for (final key
-        in values.keys.where((key) => key.startsWith(_prefix)).toList()) {
-      await _storage.delete(key: key);
+    await _deleteKeys(keys);
+  }
+
+  Future<Set<String>> _storedKeysWithPrefix(String prefix) async {
+    try {
+      final values = await _storage.readAll();
+      return values.keys.where((key) => key.startsWith(prefix)).toSet();
+    } catch (error) {
+      debugPrint(
+        'Failed to enumerate persisted composer drafts: ${error.runtimeType}',
+      );
+      return {};
+    }
+  }
+
+  Future<void> _deleteKeys(Iterable<String> keys) async {
+    for (final key in keys) {
+      try {
+        await _storage.delete(key: key);
+      } catch (error) {
+        debugPrint(
+          'Failed to clear persisted composer draft: ${error.runtimeType}',
+        );
+      }
     }
   }
 }
