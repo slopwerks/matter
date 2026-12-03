@@ -57,6 +57,7 @@ import 'message_input.dart';
 import 'pinned_messages_page.dart';
 import 'pinned_messages_stack.dart';
 import 'room_management_page.dart';
+import 'room_moderation_helpers.dart';
 import 'room_sticker_packs_page.dart';
 import 'room_metadata_patch.dart';
 import 'room_state_edit_tracker.dart';
@@ -4465,6 +4466,13 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                 Navigator.of(sheetContext).pop(RoomPanelAction.manage),
             onTimelineAction: (action) =>
                 Navigator.of(sheetContext).pop(action),
+            onRoomLeft: () {
+              if (sheetContext.mounted &&
+                  ModalRoute.of(sheetContext)?.isCurrent == true) {
+                Navigator.of(sheetContext).pop();
+              }
+              widget.onRoomLeft?.call();
+            },
           ),
         ),
       );
@@ -4527,6 +4535,25 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
               onTap: () {
                 Navigator.of(sheetContext).pop();
                 openRoomStickerPacks(context, roomId);
+              },
+            ),
+            NeuSheetItem(
+              icon: Icons.flag_outlined,
+              label: '举报房间',
+              color: sheetContext.neu.error,
+              onTap: () {
+                final accountUserId = ref.read(activeUserIdProvider) ?? '';
+                Navigator.of(sheetContext).pop();
+                unawaited(
+                  promptAndReportRoom(
+                    context,
+                    ref,
+                    roomId: roomId,
+                    roomName: _roomName,
+                    accountUserId: accountUserId,
+                    onRoomLeft: widget.onRoomLeft,
+                  ),
+                );
               },
             ),
             // Room members preview
