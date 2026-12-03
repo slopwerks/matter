@@ -6,7 +6,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../features/storage/storage_download_policy.dart';
 import '../../features/storage/storage_models.dart';
-import '../../features/storage/storage_providers.dart';
+import 'video_thumbnail.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/neu_colors.dart';
 import '../../theme/tokens.dart';
@@ -23,6 +23,7 @@ import 'timeline/timeline_bubble_frame.dart'
 class VideoMessageBubble extends ConsumerStatefulWidget {
   final String? videoUrl;
   final String? mediaSourceJson;
+  final String? thumbnailSourceJson;
   final String filename;
   final String? roomId;
   final int? fileSize;
@@ -38,6 +39,7 @@ class VideoMessageBubble extends ConsumerStatefulWidget {
     super.key,
     this.videoUrl,
     this.mediaSourceJson,
+    this.thumbnailSourceJson,
     required this.filename,
     this.roomId,
     this.fileSize,
@@ -59,9 +61,9 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
   VideoController? _videoController;
   PreparedMediaSource? _preparedSource;
   Object? _error;
-  bool _downloadBlocked = false;
+  bool _preparing = false;
   int _initializationId = 0;
-  double _previewVolume = 0;
+  double _previewVolume = 100;
   MediaPreparation? _preparation;
   Route<void>? _previewRoute;
 
@@ -75,11 +77,7 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     ref.listenManual(sessionReadyProvider, (previous, next) {
       if (previous == true && !next) _accountChanged();
     });
-    ref.listenManual(storageAutoDownloadPolicyProvider, (_, _) {
-      // A file already prepared for playback stays usable on every network.
-      if (_preparedSource == null) unawaited(_initialize());
-    });
-    _initialize();
+    unawaited(_prepareMissingCover());
   }
 
   @override
@@ -87,13 +85,14 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.videoUrl != widget.videoUrl ||
         oldWidget.mediaSourceJson != widget.mediaSourceJson) {
-      _initialize();
+      _resetPlayback();
+      unawaited(_prepareMissingCover());
     } else if (oldWidget.durationMs != widget.durationMs) {
       _controller?.setDurationMetadata(widget.durationMs);
     }
   }
 
-  void _accountChanged() {
+  void _resetPlayback() {
     _initializationId++;
     _preparation?.cancel();
     _closePreview();
@@ -103,8 +102,15 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     _videoController = null;
     _preparedSource = null;
     unawaited(_disposeVideoSource(controller, source));
-    if (mounted) setState(() => _error = StateError('Media account changed'));
+    if (mounted) {
+      setState(() {
+        _preparing = false;
+        _error = null;
+      });
+    }
   }
+
+  void _accountChanged() => _resetPlayback();
 
   void _closePreview() {
     final route = _previewRoute;
@@ -116,7 +122,19 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     }
   }
 
-  Future<void> _initialize({bool manual = false}) async {
+  Future<void> _prepareMissingCover() async {
+    if (widget.thumbnailSourceJson != null) return;
+    final generation = _initializationId;
+    // Legacy events have no cover. Respect the existing automatic-download
+    // policy, particularly before decrypting an encrypted video in full.
+    final allowed = await mayAutoDownload(StorageKind.video, widget.fileSize);
+    if (!mounted || generation != _initializationId || !allowed) return;
+    await _initialize(openPreview: false);
+  }
+
+  Future<void> _initialize({bool openPreview = true}) async {
+    if (_preparing) return;
+    setState(() => _preparing = true);
     final initializationId = ++_initializationId;
     _preparation?.cancel();
     _closePreview();
@@ -142,19 +160,10 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
         filename: filename,
         roomId: widget.roomId,
       );
-      if (preparedSource == null &&
-          !manual &&
-          !await mayAutoDownload(StorageKind.video, widget.fileSize)) {
-        if (mounted && initializationId == _initializationId) {
-          setState(() => _downloadBlocked = true);
-        }
-        return;
-      }
       if (!mounted || initializationId != _initializationId) {
         await preparedSource?.cleanup();
         return;
       }
-      setState(() => _downloadBlocked = false);
       preparedSource ??= await prepareChatMediaSource(
         ref: ref,
         url: videoUrl,
@@ -162,6 +171,7 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
         filename: filename,
         roomId: widget.roomId,
         preparation: preparation,
+        preferStreaming: true,
       );
       if (!mounted || initializationId != _initializationId) {
         await preparedSource.cleanup();
@@ -183,12 +193,17 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
         _preparedSource = preparedSource;
         _controller = controller;
         _videoController = videoController;
+        _preparing = false;
       });
       widget.onLoaded?.call();
+      if (openPreview) unawaited(_openPreview(context, controller));
     } catch (error) {
       await _disposeVideoSource(controller, preparedSource);
       if (mounted && initializationId == _initializationId) {
-        setState(() => _error = error);
+        setState(() {
+          _error = error;
+          _preparing = false;
+        });
       }
     }
   }
@@ -257,20 +272,7 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
           child: Stack(
             children: [
               Positioned.fill(
-                child: _downloadBlocked
-                    ? TextButton.icon(
-                        onPressed: () => _initialize(manual: true),
-                        style: foreground == null
-                            ? null
-                            : TextButton.styleFrom(foregroundColor: foreground),
-                        icon: const Icon(Icons.download_rounded),
-                        label: Text(
-                          widget.fileSize == null
-                              ? '点击下载视频'
-                              : '下载 ${formatStorageBytes(widget.fileSize!)}',
-                        ),
-                      )
-                    : controller == null
+                child: controller == null
                     ? _buildPlaceholder(_error != null, foreground)
                     : controller.error != null
                     ? _buildPlaceholder(true, foreground)
@@ -313,7 +315,7 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
         if (!controller.isPlaying)
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: controller.play,
+            onTap: () => _openPreview(context, controller),
             child: const SizedBox.square(dimension: 72),
           ),
         Positioned(
@@ -328,39 +330,72 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
   }
 
   Widget _buildPlaceholder(bool failed, Color? foreground) {
-    return GestureDetector(
-      onTap: failed
-          ? () {
-              setState(() => _error = null);
-              unawaited(_initialize(manual: true));
-            }
-          : null,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    final seconds = (widget.durationMs ?? 0) ~/ 1000;
+    return Semantics(
+      button: true,
+      label: failed ? '重试播放视频' : '播放视频',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _preparing ? null : () => unawaited(_initialize()),
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            if (failed)
-              Icon(
-                Icons.videocam_off_rounded,
-                color: foreground ?? Colors.white70,
-              )
-            else
-              SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: foreground,
+            VideoThumbnail(
+              sourceJson: widget.thumbnailSourceJson,
+              roomId: widget.roomId,
+              onLoaded: widget.onLoaded,
+            ),
+            Center(
+              child: Container(
+                width: 52,
+                height: 52,
+                decoration: const BoxDecoration(
+                  color: Colors.black54,
+                  shape: BoxShape.circle,
+                ),
+                child: _preparing
+                    ? const Padding(
+                        padding: EdgeInsets.all(14),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Icon(
+                        failed
+                            ? Icons.refresh_rounded
+                            : Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 34,
+                      ),
+              ),
+            ),
+            if (failed || _preparing)
+              Positioned(
+                left: 8,
+                top: 8,
+                child: Text(
+                  failed ? '无法播放，点击重试' : '正在缓冲…',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    backgroundColor: Colors.black54,
+                    fontSize: 12,
+                  ),
                 ),
               ),
-            const SizedBox(height: 8),
-            Text(
-              failed ? '无法播放此视频' : '正在加载视频…',
-              style: foreground == null
-                  ? const TextStyle(color: Colors.white70, fontSize: 12)
-                  : Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: foreground),
-            ),
+            if (seconds > 0)
+              Positioned(
+                left: 8,
+                bottom: 8,
+                child: Text(
+                  '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    backgroundColor: Colors.black54,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -371,8 +406,10 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     BuildContext context,
     MediaPlayback controller,
   ) async {
-    if (_previewRoute != null) return;
+    if (_previewRoute != null || !identical(_controller, controller)) return;
     await controller.setVolume(_previewVolume);
+    if (!mounted || !identical(_controller, controller)) return;
+    await controller.play();
     if (!context.mounted || !identical(_controller, controller)) return;
     final videoController = _videoController!;
     final route = _previewRoute = PageRouteBuilder<void>(
@@ -411,6 +448,8 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     final previewVolume = controller.volume;
     if (mounted && identical(_controller, controller)) {
       _previewVolume = previewVolume;
+      await controller.pause();
+      if (!mounted || !identical(_controller, controller)) return;
       await controller.setVolume(0);
     }
   }

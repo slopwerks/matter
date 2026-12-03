@@ -23,6 +23,7 @@ class ImageBubbleSource {
     required this.filename,
     required this.roomId,
     required this.isSticker,
+    this.boundedPreview = false,
     required this.hasPreview,
     required this.spoilerHidden,
   });
@@ -33,6 +34,7 @@ class ImageBubbleSource {
   final String? filename;
   final String? roomId;
   final bool isSticker;
+  final bool boundedPreview;
   final bool hasPreview;
   final bool spoilerHidden;
 }
@@ -132,12 +134,15 @@ class ImageMessageLoader extends ChangeNotifier {
     int? stickerByteLimit;
     try {
       final unknownStickerSize =
-          source.isSticker &&
+          (source.isSticker || source.boundedPreview) &&
           (source.fileSize == null || source.fileSize! <= 0);
       if (unknownStickerSize && !_manualDownload) {
         stickerByteLimit = await autoDownloadByteLimit(StorageKind.image);
         // The bridge's bounded download API uses a signed 32-bit length.
-        stickerByteLimit = stickerByteLimit.clamp(0, 0x7fffffff);
+        stickerByteLimit = stickerByteLimit.clamp(
+          0,
+          source.boundedPreview ? 2 * 1024 * 1024 : 0x7fffffff,
+        );
       }
       final allowed =
           _manualDownload ||
@@ -246,7 +251,7 @@ class ImageMessageLoader extends ChangeNotifier {
         return;
       }
       if (stickerByteLimit != null && allowed) {
-        // Unknown-size stickers may load automatically, but the transfer must
+        // Unknown-size stickers and video covers may load automatically, but the transfer must
         // enforce the network's byte budget before an image widget sees a URL.
         var stickerBytes = resolved == null
             ? null

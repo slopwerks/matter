@@ -162,6 +162,10 @@ pub(super) fn video_message_content(
     height: Option<matrix_sdk::ruma::UInt>,
     duration: Option<matrix_sdk::ruma::time::Duration>,
     source: matrix_sdk::ruma::events::room::MediaSource,
+    thumbnail: Option<(
+        matrix_sdk::ruma::events::room::MediaSource,
+        matrix_sdk::ruma::events::room::ThumbnailInfo,
+    )>,
 ) -> matrix_sdk::ruma::events::room::message::RoomMessageEventContent {
     use matrix_sdk::ruma::events::room::message::{
         MessageType, RoomMessageEventContent, VideoInfo, VideoMessageEventContent,
@@ -173,6 +177,10 @@ pub(super) fn video_message_content(
     info.width = width;
     info.height = height;
     info.duration = duration;
+    if let Some((source, thumbnail_info)) = thumbnail {
+        info.thumbnail_source = Some(source);
+        info.thumbnail_info = Some(Box::new(thumbnail_info));
+    }
     RoomMessageEventContent::new(MessageType::Video(
         VideoMessageEventContent::new(filename, source).info(Box::new(info)),
     ))

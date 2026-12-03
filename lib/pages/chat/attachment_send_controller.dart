@@ -297,10 +297,44 @@ class AttachmentSendController {
       if (item.asset?.type == AssetType.video ||
           classifyAttachmentMime(mime) == AttachmentMediaKind.video) {
         final size = item.asset?.size;
+        rust.VideoMessageThumbnail? thumbnail;
+        final asset = item.asset;
+        try {
+          final cover = await asset?.thumbnailDataWithOption(
+            const ThumbnailOption(
+              size: ThumbnailSize(640, 640),
+              format: ThumbnailFormat.jpeg,
+              quality: 82,
+              frame: 0,
+            ),
+          );
+          if (cover != null) {
+            final prepared = await prepareAttachmentBufferedImage(
+              cover,
+              filename: 'video-cover.jpg',
+              mimeType: 'image/jpeg',
+              compress: false,
+            );
+            thumbnail = rust.VideoMessageThumbnail(
+              data: prepared.bytes,
+              width: prepared.width,
+              height: prepared.height,
+            );
+          }
+        } catch (_) {
+          // A missing cover must not prevent sending the original video.
+          rust.logAppMessage(
+            level: 'warn',
+            tag: 'media',
+            message: 'Video cover generation failed; sending without cover',
+          );
+        }
+        _ensureCanSend();
         await rust.sendVideoMessage(
           accountUserId: draftKey.userId,
           roomId: roomId(),
           videoData: bytes,
+          thumbnail: thumbnail,
           filename: filename,
           mimeType: mime?.startsWith('video/') == true ? mime : null,
           size: bytes.length,

@@ -54,6 +54,7 @@ async fn account_bound_apis_reject_a_switched_account_before_access() {
             wrong.clone(),
             room.clone(),
             vec![1],
+            None,
             "video.mp4".into(),
             None,
             None,
