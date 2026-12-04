@@ -735,6 +735,7 @@ Future<String> loadDisplayName(String userId) async {
 
 /// Remove a session for a specific user_id.
 Future<void> removeSession(String userId) async {
+  await composerDraftStore.clearForUser(userId);
   final prefs = await SharedPreferences.getInstance();
   // Every caller persists the removed marker before invoking this (the
   // settings flow marks first, and the startup retry only runs for
@@ -823,7 +824,6 @@ Future<void> removeSession(String userId) async {
     download: (mxc) => rust.downloadMediaBytes(mxcUrl: mxc),
   ).clearAccount(userId);
   await const MarkdownSourceStore().clearForUser(userId);
-  await composerDraftStore.clearForUser(userId);
   for (final homeserver in removedHomeservers) {
     await clearAuthenticatedMediaCacheForSession(
       userId: userId,
@@ -937,6 +937,7 @@ Future<void> completePendingSessionRemovals({required String dataDir}) async {
 
 /// Clear all persisted sessions.
 Future<void> clearAllSessions() async {
+  await composerDraftStore.clearAll();
   final prefs = await SharedPreferences.getInstance();
   final sessions = await loadAllSessions();
   for (final session in sessions) {
@@ -949,7 +950,6 @@ Future<void> clearAllSessions() async {
     );
   }
   await const MarkdownSourceStore().clearAll();
-  await composerDraftStore.clearAll();
   await prefs.remove(_kSessions);
   await prefs.remove(_kSessionDisplayNames);
   await prefs.remove(_kActiveUserId);

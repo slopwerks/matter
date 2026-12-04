@@ -122,6 +122,25 @@ class _FailingStorage extends FlutterSecureStorage {
   }
 }
 
+class _SlowReadStorage extends FlutterSecureStorage {
+  final started = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<Map<String, String>> readAll({
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WindowsOptions? wOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+  }) async {
+    started.complete();
+    await release.future;
+    return super.readAll();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -216,6 +235,59 @@ void main() {
     storage.release.complete();
     await store.flush();
     expect(await storage.readAll(), isEmpty);
+  });
+
+  for (final all in [false, true]) {
+    test(
+      'clear all=$all removes an in-flight write of a consumed draft',
+      () async {
+        final storage = _SlowStorage();
+        final store = ComposerDraftStore(storage: storage);
+        store.write(_alice.userId, _alice.roomId, 'text', 'old');
+        final writing = store.flush();
+        await storage.started.future;
+        store.write(_alice.userId, _alice.roomId, 'text', '');
+        final clearing = all
+            ? store.clearAll()
+            : store.clearForUser(_alice.userId);
+        storage.release.complete();
+        await writing;
+        await clearing;
+        expect(await storage.readAll(), isEmpty);
+        store.dispose();
+      },
+    );
+
+    test('clear all=$all blocks writes during disk enumeration', () async {
+      final storage = _SlowReadStorage();
+      final store = ComposerDraftStore(storage: storage);
+      final clearing = all
+          ? store.clearAll()
+          : store.clearForUser(_alice.userId);
+      await storage.started.future;
+      store.write(_alice.userId, _otherRoom.roomId, 'text', 'late');
+      storage.release.complete();
+      await clearing;
+      await store.flush();
+      expect(await const FlutterSecureStorage().readAll(), isEmpty);
+      store.dispose();
+    });
+  }
+
+  test('clearAll blocks disk-only users after failed hydration', () async {
+    final storage = _FailingStorage()..failReads = true;
+    FlutterSecureStorage.setMockInitialValues({
+      'composer_draft_v1:%40alice%3Aexample.org:!room%3Aexample.org':
+          '{"text":"old"}',
+    });
+    final store = ComposerDraftStore(storage: storage);
+    await expectLater(store.initialize(), throwsStateError);
+    storage.failReads = false;
+    await store.clearAll();
+    store.write(_alice.userId, _alice.roomId, 'text', 'detached');
+    await store.flush();
+    expect(await storage.readAll(), isEmpty);
+    store.dispose();
   });
 
   test(
@@ -479,6 +551,50 @@ void main() {
     await tester.pump();
     expect(storage.deletes, 1);
     expect(await storage.readAll(), isEmpty);
+  });
+
+  testWidgets('restoring an edit does not invoke the text change callback', (
+    tester,
+  ) async {
+    final store = ComposerDraftStore();
+    final container = containerFor(store);
+    container.read(editingMessageProvider(_alice).notifier).value = _message;
+    container.read(editingDraftProvider(_alice).notifier).value = (
+      editingId: _message.id,
+      text: 'saved edit',
+    );
+    final text = TextEditingController();
+    var changes = 0;
+    void changed() => changes++;
+    text.addListener(changed);
+    ComposerDraftController? draft;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: Consumer(
+          builder: (context, ref, _) {
+            draft ??= ComposerDraftController(
+              ref: ref,
+              draftKey: _alice,
+              textController: text,
+              onTextRestored: () {},
+              onEditingCancelled: () {},
+              onTextChanged: changed,
+            );
+            draft!.synchronize(ref.watch(editingMessageProvider(_alice)));
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(text.text, 'saved edit');
+    expect(changes, 0);
+    draft!.dispose();
+    await tester.pumpWidget(const SizedBox());
+    text.dispose();
+    await store.flush();
+    store.dispose();
   });
 
   testWidgets(

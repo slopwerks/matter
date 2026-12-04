@@ -137,14 +137,16 @@ class ComposerSendController {
     );
 
     if (!sent) {
-      if (localId != null && outgoing != null) {
+      if (localId != null && outgoing != null && outgoing.mounted) {
         if (composerOpen()) {
           // The editor owns retries: remove the local echo, restore only free
           // relation/draft state, and never leave a second retryable bubble.
           outgoing.value = outgoing.value
               .where((entry) => entry.message.id != localId)
               .toList();
-          if (replyTo != null && replyState.value == null) {
+          if (replyTo != null &&
+              replyState.mounted &&
+              replyState.value == null) {
             replyState.value = replyTo;
           }
           if (editing == null && draftState.value.isEmpty) {
@@ -154,7 +156,9 @@ class ComposerSendController {
           markLocalOutgoingMessageFailedInState(outgoing, localId, failed);
         }
       }
-      final active = container.read(activeUserIdProvider) == draftKey.userId;
+      final active =
+          draftState.mounted &&
+          container.read(activeUserIdProvider) == draftKey.userId;
       _setSending(false);
       if (!active) return false;
       final error = sendError ?? StateError('send failed');
@@ -171,9 +175,11 @@ class ComposerSendController {
       }
       return false;
     }
-    final active = container.read(activeUserIdProvider) == draftKey.userId;
+    final active =
+        draftState.mounted &&
+        container.read(activeUserIdProvider) == draftKey.userId;
     if (!isMounted() || !active) {
-      if (localId != null && outgoing != null) {
+      if (localId != null && outgoing != null && outgoing.mounted) {
         outgoing.value = outgoing.value
             .where((entry) => entry.message.id != localId)
             .toList();
@@ -355,6 +361,7 @@ class ComposerSendController {
         replyToEventId: reply?.id,
         replyToUserId: replyUser,
       );
+      if (!outgoing.mounted) return;
       final sentId = markLocalOutgoingMessageSentInState(outgoing, id);
       if (reply != null &&
           replyState.mounted &&

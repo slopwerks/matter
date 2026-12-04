@@ -115,6 +115,14 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
+    await composerDraftStore.clearAll();
+    for (final userId in [
+      '@alice:example.org',
+      '@bob:example.org',
+      '@bob:matrix.org',
+    ]) {
+      composerDraftStore.resumeUser(userId);
+    }
     if (await supportDirectory.exists()) {
       await supportDirectory.delete(recursive: true);
     }
@@ -141,6 +149,14 @@ void main() {
   });
 
   tearDown(() async {
+    await composerDraftStore.clearAll();
+    for (final userId in [
+      '@alice:example.org',
+      '@bob:example.org',
+      '@bob:matrix.org',
+    ]) {
+      composerDraftStore.resumeUser(userId);
+    }
     debugDefaultTargetPlatformOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProviderChannel, null);

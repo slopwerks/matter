@@ -2010,6 +2010,7 @@ String markLocalOutgoingMessageSentInState(
   String pendingId,
 ) {
   final sentId = sentLocalOutgoingId(pendingId);
+  if (!outgoing.mounted) return sentId;
   final messages = outgoing.value;
   final index = messages.indexWhere(
     (message) => message.message.id == pendingId,
@@ -2027,6 +2028,7 @@ void markLocalOutgoingMessageFailedInState(
   String pendingId,
   LocalOutgoingMessage failed,
 ) {
+  if (!outgoing.mounted) return;
   final messages = outgoing.value;
   final index = messages.indexWhere(
     (message) => message.message.id == pendingId,

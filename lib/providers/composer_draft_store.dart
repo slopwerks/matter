@@ -41,6 +41,7 @@ class ComposerDraftStore {
   Future<void>? _writing;
   Timer? _writeTimer;
   bool _disposed = false;
+  int _clearingAll = 0;
 
   String _userPrefix(String userId) =>
       '$_prefix${Uri.encodeComponent(userId)}:';
@@ -69,6 +70,7 @@ class ComposerDraftStore {
 
   void write(String userId, String roomId, String field, Object? value) {
     if (_disposed ||
+        _clearingAll > 0 ||
         _removedUsers.contains(userId) ||
         userId.isEmpty ||
         userId == 'anonymous') {
@@ -160,31 +162,47 @@ class ComposerDraftStore {
     final prefix = _userPrefix(userId);
     final keys = {
       ..._entries.keys.where((key) => key.startsWith(prefix)),
-      ...await _storedKeysWithPrefix(prefix),
+      ..._pending.keys.where((key) => key.startsWith(prefix)),
     };
     forgetUser(userId);
     await flush();
+    keys.addAll(await _storedKeysWithPrefix(prefix));
     await _deleteKeys(keys);
   }
 
   Future<void> clearAll() async {
-    final keys = {..._entries.keys, ...await _storedKeysWithPrefix(_prefix)};
+    _clearingAll++;
+    final keys = {..._entries.keys, ..._pending.keys};
     final users = {..._generations.keys};
-    for (final key in _entries.keys) {
-      final encoded = key.substring(_prefix.length).split(':').first;
-      try {
-        users.add(Uri.decodeComponent(encoded));
-      } catch (error) {
-        debugPrint('Ignoring malformed composer draft key: $error');
+    void collectUsers(Iterable<String> keys) {
+      for (final key in keys) {
+        final encoded = key.substring(_prefix.length).split(':').first;
+        try {
+          users.add(Uri.decodeComponent(encoded));
+        } catch (error) {
+          debugPrint('Ignoring malformed composer draft key: $error');
+        }
       }
     }
-    for (final userId in users) {
-      forgetUser(userId);
+
+    try {
+      collectUsers(keys);
+      for (final userId in users) {
+        forgetUser(userId);
+      }
+      _entries.clear();
+      _pending.clear();
+      await flush();
+      final storedKeys = await _storedKeysWithPrefix(_prefix);
+      keys.addAll(storedKeys);
+      collectUsers(storedKeys);
+      for (final userId in users) {
+        if (!_removedUsers.contains(userId)) forgetUser(userId);
+      }
+      await _deleteKeys(keys);
+    } finally {
+      _clearingAll--;
     }
-    _entries.clear();
-    _pending.clear();
-    await flush();
-    await _deleteKeys(keys);
   }
 
   Future<Set<String>> _storedKeysWithPrefix(String prefix) async {

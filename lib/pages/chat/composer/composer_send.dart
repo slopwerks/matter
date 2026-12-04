@@ -66,8 +66,9 @@ Future<bool> sendDraftText(
     editingSendState.value = editing.id;
   }
   bool accountStillActive() =>
-      refreshContainer == null ||
-      refreshContainer.read(activeUserIdProvider) == draftKey.userId;
+      draftState.mounted &&
+      (refreshContainer == null ||
+          refreshContainer.read(activeUserIdProvider) == draftKey.userId);
   MutableState<List<LocalOutgoingMessage>>? fallbackOutgoing;
   LocalOutgoingMessage? fallbackFailedMessage;
   if (composerHoldsDraft && editing == null) {
@@ -193,6 +194,13 @@ Future<bool> sendDraftText(
     return true;
   } catch (e) {
     if (composerHoldsDraft && editing == null) {
+      if (!draftState.mounted ||
+          !replyState.mounted ||
+          !editingState.mounted ||
+          !editDraftState.mounted) {
+        onError?.call(e);
+        return false;
+      }
       final stateStillConsumed =
           draftState.value == '' &&
           replyState.value == null &&
@@ -201,7 +209,9 @@ Future<bool> sendDraftText(
       // Never overwrite newer remounted work. Preserve this send as a failed
       // timeline entry if the original consumed providers are no longer free.
       if (!stateStillConsumed) {
-        if (fallbackOutgoing != null && fallbackFailedMessage != null) {
+        if (fallbackOutgoing != null &&
+            fallbackOutgoing.mounted &&
+            fallbackFailedMessage != null) {
           final failedId = fallbackFailedMessage.message.id;
           if (!fallbackOutgoing.value.any(
             (entry) => entry.message.id == failedId,
@@ -222,6 +232,7 @@ Future<bool> sendDraftText(
     return false;
   } finally {
     if (ownedEditingSendId != null &&
+        editingSendState.mounted &&
         editingSendState.value == ownedEditingSendId) {
       editingSendState.value = null;
     }
