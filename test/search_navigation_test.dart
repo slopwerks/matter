@@ -66,6 +66,21 @@ void main() {
       container.read(searchNavigationProvider.notifier);
   SearchNavigationState state() => container.read(searchNavigationProvider);
 
+  test('account switch cancels a pending location immediately', () async {
+    final navigation = controller();
+    final pending = navigation.expectLocation('!room:example.org', 'one');
+    container.read(activeUserIdProvider.notifier).value = '@other:example.org';
+    expect(state().session, isNull);
+    expect(await pending, isFalse);
+  });
+
+  test('container disposal cancels a pending location immediately', () async {
+    final pending = controller().expectLocation('!room:example.org', 'one');
+    container.dispose();
+    container = ProviderContainer();
+    expect(await pending, isFalse);
+  });
+
   test('history notice appears once per search entry across rooms', () async {
     controller().start(
       session(

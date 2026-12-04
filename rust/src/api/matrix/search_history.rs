@@ -5,7 +5,6 @@ use super::*;
 pub(super) async fn load_older_search_history(
     client: &Client,
     room: &Room,
-    index_text: bool,
 ) -> Result<(bool, usize), String> {
     let mut metrics = search_metrics::SearchMetrics::new("history_page", true);
     let (room_cache, _drop_handles) = room.event_cache().await.map_err(|error| {
@@ -28,7 +27,7 @@ pub(super) async fn load_older_search_history(
     metrics.phase("history_fetch_decrypt_cache", started);
     let event_count = outcome.events.len();
     metrics.count("raw_events", event_count);
-    if index_text && event_count > 0 {
+    if event_count > 0 {
         index_search_events(client, room, &room_cache, outcome.events).await?;
     }
     Ok((outcome.reached_start, event_count))
@@ -156,7 +155,7 @@ pub(super) async fn backfill_room_search_history(
         });
     }
 
-    let (reached_start, remote_events) = load_older_search_history(client, room, true).await?;
+    let (reached_start, remote_events) = load_older_search_history(client, room).await?;
     if reached_start {
         SEARCH_HISTORY_COMPLETE.lock().await.insert(key);
     }
@@ -231,7 +230,7 @@ pub(super) async fn backfill_media_search_with_client(
         // Media pages advance the same EventCache cursor as keyword search, so
         // they must also feed Tantivy. Otherwise a later full-text backfill
         // would resume from the advanced cursor and permanently miss them.
-        let (reached_start, count) = load_older_search_history(client, room, true).await?;
+        let (reached_start, count) = load_older_search_history(client, room).await?;
         if reached_start {
             MEDIA_SEARCH_HISTORY_COMPLETE.lock().await.insert(key);
         }

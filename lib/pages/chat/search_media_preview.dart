@@ -168,7 +168,6 @@ class _SearchMediaPreviewState extends ConsumerState<SearchMediaPreview> {
             roomId: result.roomId,
             imageUrl: media.imageUrl,
             mediaSourceJson: media.mediaSourceJson,
-            previewUrl: _loader.resolvedUrl,
             width: media.imageWidth,
             height: media.imageHeight,
             filename: media.filename,

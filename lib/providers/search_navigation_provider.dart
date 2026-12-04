@@ -103,6 +103,8 @@ class SearchNavigationController extends Notifier<SearchNavigationState> {
   @override
   SearchNavigationState build() {
     ref.watch(activeUserIdProvider);
+    _cancelPendingLocation();
+    ref.onDispose(_cancelPendingLocation);
     _generation++;
     _historyNoticeShown = false;
     return const SearchNavigationState();

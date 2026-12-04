@@ -162,6 +162,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
   int _selectedTab = 0;
   rust.MessageSearchFilters _filters = const rust.MessageSearchFilters();
   late final String? _entryAccount;
+  String? _account;
 
   bool get _isRoomSearch => widget.roomId != null;
 
@@ -169,6 +170,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
   void initState() {
     super.initState();
     _entryAccount = ref.read(activeUserIdProvider);
+    _account = _entryAccount;
     if (widget.initialSearch case final initial?) {
       _controller.text = initial.query;
       _query = initial.query;
@@ -313,6 +315,17 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
 
   @override
   Widget build(BuildContext context) {
+    final account = ref.watch(activeUserIdProvider);
+    if (account != _account) {
+      _account = account;
+      _debounce?.cancel();
+      _query = '';
+      _activeQuery = '';
+      _filters = const rust.MessageSearchFilters();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _query.isEmpty) _controller.clear();
+      });
+    }
     if (widget.sharedMedia) {
       return RoomSharedMediaPage(
         roomId: widget.roomId,

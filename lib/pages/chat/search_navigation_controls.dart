@@ -66,16 +66,29 @@ class SearchNavigationControls extends StatelessWidget {
                             icon: const Icon(Icons.manage_search_rounded),
                           ),
                           Expanded(
-                            child: Text(
-                              '$label · $counter',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelLarge
-                                  ?.copyWith(
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelLarge,
                                   ),
+                                ),
+                                Text(
+                                  ' · $counter',
+                                  maxLines: 1,
+                                  style: Theme.of(context).textTheme.labelLarge
+                                      ?.copyWith(
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                ),
+                              ],
                             ),
                           ),
                           IconButton(

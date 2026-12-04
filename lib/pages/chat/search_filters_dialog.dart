@@ -67,7 +67,7 @@ class _SearchFiltersDialogState extends ConsumerState<SearchFiltersDialog> {
     final date = await showDatePicker(
       context: context,
       initialDate: (start ? _start : _end) ?? DateTime.now(),
-      firstDate: DateTime(1970),
+      firstDate: DateTime(1970, 1, 2),
       lastDate: DateTime(2100, 12, 31),
       helpText: start ? '开始日期（含当天）' : '结束日期（含当天）',
     );

@@ -238,6 +238,11 @@ Media history backfills also feed the Tantivy index because they advance the
 shared event-cache cursor, but track completion separately so they never skip
 the legacy cached-index migration. Keyword searches without a category retain
 the full-text index path and share the same event cache and history cursor.
+Date filters are checked against the original message timestamp after hydration.
+The SDK index can store an edit's timestamp in its `date` field, so applying the
+original-message date range directly to that field would omit messages edited
+outside the selected range. Range pushdown requires an index migration that
+preserves the original timestamp for edits and missing timestamp metadata.
 
 Opening a search hit in chat keeps its query, filters, scope and loaded results
 in an account-bound navigation session. A floating toolbar above the composer

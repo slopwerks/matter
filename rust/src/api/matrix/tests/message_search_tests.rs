@@ -608,6 +608,23 @@ async fn filtered_edits_keep_original_time_and_use_the_new_content_type() {
     assert_eq!(page.results[0].timestamp, "1000");
     assert_eq!(page.results[0].body, "https://example.org/new");
     assert_eq!(page.results[0].links, vec!["https://example.org/new"]);
+    let text_page = super::search_execution::search_messages_with_client(
+        &client,
+        "new".to_owned(),
+        Some(room_id.to_string()),
+        (0, 30),
+        Some(Vec::new()),
+        Some(MessageSearchFilters {
+            start_timestamp_ms: Some(1_000),
+            end_timestamp_ms: Some(2_000),
+            ..Default::default()
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(text_page.results.len(), 1);
+    assert_eq!(text_page.results[0].event_id, "$original-filtered");
+    assert_eq!(text_page.results[0].timestamp, "1000");
     server.verify_and_reset().await;
 }
 

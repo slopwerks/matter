@@ -229,8 +229,10 @@ class _RoomSharedMediaPageState extends ConsumerState<RoomSharedMediaPage> {
         SizedBox(
           height: searchHeight,
           child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: context.tokens.spacing.md,
+            padding: EdgeInsets.only(
+              left: context.tokens.spacing.md,
+              right: context.tokens.spacing.md,
+              bottom: context.isMaterial ? 12 : 0,
             ),
             child: search,
           ),

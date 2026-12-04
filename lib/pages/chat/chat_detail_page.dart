@@ -2025,7 +2025,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
                 .read(searchNavigationProvider.notifier)
                 .claimHistoryNotice(widget.roomId, messageId)
           : _focusedBrowsing;
-      if (showHistoryNotice) {
+      if (showHistoryNotice && _focusedBrowsing) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('正在浏览历史消息，可继续滚动或回到最新'),
@@ -4503,7 +4503,7 @@ class _ChatDetailPageState extends ConsumerState<ChatDetailPage>
               },
             ),
             NeuSheetItem(
-              icon: Icons.collections_outlined,
+              icon: Icons.perm_media_outlined,
               label: '聊天资料',
               onTap: () {
                 Navigator.of(sheetContext).pop();
