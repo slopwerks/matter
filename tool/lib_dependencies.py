@@ -28,6 +28,8 @@ def process_file(path):
         # A proper row looks like "libc.so.6 => /lib64/libc.so.6 (0x00007fcd35a9b000)"
         # The first element is the file name. The third element is the full path if found.
         row_elems = row.split(" ")
+        if row_elems[0] in SKIP_LIBS:
+            continue
         # "libmpv.so.2 => not found". This... shouldn't happen if we are recursive enough?
         if 'not found' in row:
             print(f'WARNING: {row_elems[0]} not found, skipping')
