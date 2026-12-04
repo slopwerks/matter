@@ -16,7 +16,7 @@ import 'image_placeholders.dart';
 import 'image_viewer.dart';
 import 'search_video_viewer.dart';
 
-final _thumbnailLanes = [Future<void>.value(), Future<void>.value()];
+final List<Future<void>?> _thumbnailLanes = [null, null];
 int _nextThumbnailLane = 0;
 
 class SearchMediaPreview extends ConsumerStatefulWidget {
@@ -43,6 +43,7 @@ class _SearchMediaPreviewState extends ConsumerState<SearchMediaPreview> {
   late final ImageMessageLoader _loader;
   bool _revealed = false;
   bool _queued = false;
+  bool _active = true;
   int? _pendingPixels;
   bool get _hidden =>
       widget.result.media?.imageMetadata?.spoiler == true && !_revealed;
@@ -55,6 +56,13 @@ class _SearchMediaPreviewState extends ConsumerState<SearchMediaPreview> {
       onLoaded: () {},
       thumbnailOnly: true,
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _active = TickerMode.valuesOf(context).enabled;
+    if (!_active) _loader.pause();
   }
 
   @override
@@ -79,7 +87,7 @@ class _SearchMediaPreviewState extends ConsumerState<SearchMediaPreview> {
   }
 
   Future<void> _resolve(int pixels) async {
-    if (!mounted) return;
+    if (!mounted || !_active) return;
     final result = widget.result;
     final media = result.media;
     if (media == null || _hidden) return;
@@ -111,7 +119,17 @@ class _SearchMediaPreviewState extends ConsumerState<SearchMediaPreview> {
   }
 
   void _queueResolve(int pixels) {
-    if (!mounted) return;
+    if (!mounted || !_active || _hidden) return;
+    if (widget.result.thumbnailSourceJson == null &&
+        (widget.result.media?.msgType != rust.MessageType.image ||
+            widget.result.media?.imageUrl == null)) {
+      return;
+    }
+    if (_loader.policy != null &&
+        _loader.thumbnailWidth == pixels &&
+        _loader.thumbnailHeight == pixels) {
+      return;
+    }
     if (_queued) {
       _pendingPixels = pixels;
       return;
@@ -119,18 +137,23 @@ class _SearchMediaPreviewState extends ConsumerState<SearchMediaPreview> {
     _queued = true;
     final lane = _nextThumbnailLane;
     _nextThumbnailLane = (lane + 1) % _thumbnailLanes.length;
-    _thumbnailLanes[lane] = _thumbnailLanes[lane].then((_) async {
+    late final Future<void> queued;
+    queued = (_thumbnailLanes[lane] ?? Future<void>.value()).then((_) async {
       try {
         if (mounted) await _resolve(pixels);
       } catch (_) {
         if (mounted) _loader.reset();
       } finally {
+        if (identical(_thumbnailLanes[lane], queued)) {
+          _thumbnailLanes[lane] = null;
+        }
         _queued = false;
         final pending = _pendingPixels;
         _pendingPixels = null;
         if (pending != null && mounted) _queueResolve(pending);
       }
     });
+    _thumbnailLanes[lane] = queued;
   }
 
   void _open() {

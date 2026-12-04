@@ -12,6 +12,7 @@ import 'package:matter/providers/chat_provider.dart';
 import 'package:matter/providers/mutable_state.dart';
 import 'package:matter/providers/search_navigation_provider.dart';
 import 'package:matter/pages/chat/shared_media_grid.dart';
+import 'package:matter/pages/chat/search_media_preview.dart';
 import 'package:matter/src/rust/api/matrix.dart' as rust;
 import 'package:matter/src/rust/frb_generated.dart';
 
@@ -20,9 +21,12 @@ import 'helpers/neu_test_theme.dart';
 class _SearchApi implements RustLibApi {
   final requests = <rust.MessageSearchFilters?>[];
   List<String>? ignored;
+  VoidCallback? onCancel;
 
   @override
-  Future<void> crateApiMatrixCancelMessageSearch({String? roomId}) async {}
+  Future<void> crateApiMatrixCancelMessageSearch({String? roomId}) async {
+    onCancel?.call();
+  }
 
   @override
   Future<rust.MessageSearchPage> crateApiMatrixSearchMessages({
@@ -346,9 +350,11 @@ void main() {
       view.controller!.jumpTo(600);
       await tester.pumpAndSettle();
       final offset = view.controller!.offset;
+      final retainedView = tester.element(find.byType(SharedMediaResultsView));
       final requestCount = requests.length;
       await tester.tap(find.widgetWithText(ChoiceChip, '图片'));
       await tester.pumpAndSettle();
+      expect(retainedView.mounted, isTrue);
       await tester.tap(find.widgetWithText(ChoiceChip, '文件'));
       await tester.pumpAndSettle();
       view = tester.widget<SharedMediaResultsView>(
@@ -369,6 +375,177 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final sharedMedia in [false, true]) {
+    testWidgets(
+      'debouncing retains mounted results until the query commits ($sharedMedia)',
+      (tester) async {
+        final requests = <MessageSearchRequest>[];
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              activeUserIdProvider.overrideWith(
+                () => MutableState('@me:example.org'),
+              ),
+              messageSearchProvider.overrideWith((ref, request) async {
+                requests.add(request);
+                return rust.MessageSearchPage(
+                  results: [_result(rust.MessageSearchKind.image)],
+                  hasMore: false,
+                  terms: const [],
+                  historyComplete: true,
+                );
+              }),
+            ],
+            child: MaterialApp(
+              theme: neuTestTheme(material: true),
+              home: ChatSearchPage(
+                roomId: '!room:example.org',
+                sharedMedia: sharedMedia,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (sharedMedia) {
+          await tester.tap(find.widgetWithText(ChoiceChip, '文件'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(ChoiceChip, '图片'));
+          await tester.pumpAndSettle();
+        }
+        final field = find.byType(EditableText);
+        await tester.enterText(field, 'first');
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        final retainedView = tester.element(
+          find.byType(SharedMediaResultsView),
+        );
+        final count = requests.length;
+        await tester.enterText(field, 'second');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(retainedView.mounted, isTrue);
+        expect(find.byType(SharedMediaResultsView), findsOneWidget);
+        expect(requests, hasLength(count));
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        expect(requests.last.query, 'second');
+        expect(requests, hasLength(count + 1));
+        if (sharedMedia) {
+          expect(requests.last.filters.kind, rust.MessageSearchKind.image);
+          await tester.tap(find.widgetWithText(ChoiceChip, '文件'));
+          await tester.pumpAndSettle();
+          expect(requests.last.query, 'second');
+          expect(requests.last.filters.kind, rust.MessageSearchKind.file);
+          expect(requests, hasLength(count + 2));
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('media category switching retains preview state', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeUserIdProvider.overrideWith(
+            () => MutableState('@me:example.org'),
+          ),
+          messageSearchProvider.overrideWith((ref, request) async {
+            final result = _result(request.filters.kind!);
+            return rust.MessageSearchPage(
+              results: [result],
+              hasMore: false,
+              terms: const [],
+              historyComplete: true,
+            );
+          }),
+        ],
+        child: MaterialApp(
+          theme: neuTestTheme(material: true),
+          home: const ChatSearchPage(
+            roomId: '!room:example.org',
+            sharedMedia: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final preview = tester.state(find.byType(SearchMediaPreview));
+    await tester.tap(find.widgetWithText(ChoiceChip, '文件'));
+    await tester.pumpAndSettle();
+    expect(preview.mounted, isTrue);
+    await tester.tap(find.widgetWithText(ChoiceChip, '图片'));
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(SearchMediaPreview)), same(preview));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final sharedMedia in [false, true]) {
+    testWidgets('returning to a cancelled query retries it ($sharedMedia)', (
+      tester,
+    ) async {
+      final pending = Completer<rust.MessageSearchPage>();
+      var requests = 0;
+      api.onCancel = () {
+        if (requests > 0 && !pending.isCompleted) {
+          pending.completeError(StateError('search_cancelled'));
+        }
+      };
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeUserIdProvider.overrideWith(
+              () => MutableState('@me:example.org'),
+            ),
+            messageSearchProvider.overrideWith((ref, request) {
+              requests++;
+              if (requests == 1) return pending.future;
+              return Future.value(
+                rust.MessageSearchPage(
+                  results: [_result(rust.MessageSearchKind.image)],
+                  hasMore: false,
+                  terms: const [],
+                  historyComplete: true,
+                ),
+              );
+            }),
+          ],
+          child: MaterialApp(
+            theme: neuTestTheme(material: true),
+            home: ChatSearchPage(
+              roomId: '!room:example.org',
+              sharedMedia: sharedMedia,
+            ),
+          ),
+        ),
+      );
+      if (!sharedMedia) {
+        await tester.enterText(find.byType(EditableText), 'first');
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      await tester.pump();
+      expect(requests, 1);
+      await tester.enterText(
+        find.byType(EditableText),
+        sharedMedia ? ' ' : 'first ',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      expect(pending.isCompleted, isFalse);
+      await tester.enterText(find.byType(EditableText), 'other');
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.enterText(
+        find.byType(EditableText),
+        sharedMedia ? '' : 'first',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.byType(SharedMediaResultsView), findsOneWidget);
+      expect(requests, 2);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets(
     'media history backfill pauses per batch and hidden categories cannot resume it',
@@ -527,6 +704,76 @@ void main() {
       await tester.tap(find.text('应用'));
       await tester.pumpAndSettle();
       expect(selected, filters);
+    },
+  );
+
+  testWidgets('required category defaults to a valid image selection', (
+    tester,
+  ) async {
+    rust.MessageSearchFilters? selected;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: neuTestTheme(material: true),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  selected = await showDialog<rust.MessageSearchFilters>(
+                    context: context,
+                    builder: (_) => const SearchFiltersDialog(
+                      filters: rust.MessageSearchFilters(),
+                      requireKind: true,
+                    ),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('图片'), findsOneWidget);
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    expect(selected?.kind, rust.MessageSearchKind.image);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'date picker accepts restored dates outside its selectable range',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: neuTestTheme(material: true),
+            home: Scaffold(
+              body: SearchFiltersDialog(
+                filters: rust.MessageSearchFilters(
+                  startTimestampMs: PlatformInt64Util.from(0),
+                  endTimestampMs: PlatformInt64Util.from(
+                    DateTime(2200).millisecondsSinceEpoch,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined).last);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 }

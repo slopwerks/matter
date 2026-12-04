@@ -1,6 +1,9 @@
 # `matrix-sdk-search`
 
 This crate implements a searchable index for messages in a Matrix client.
+It retains the upstream Apache-2.0 license in
+[`../LICENSE-APACHE-2.0`](../LICENSE-APACHE-2.0); Matter's root license does not
+relicense this vendored source.
 
 ## Matter index format
 

@@ -74,7 +74,7 @@ class _RoomSharedMediaPageState extends ConsumerState<RoomSharedMediaPage> {
 
   void _changeQuery(String value) {
     _debounce?.cancel();
-    _cancelPendingSearch();
+    if (value.trim() != _activeQuery) _cancelPendingSearch();
     setState(() => _query = value);
     _debounce = Timer(const Duration(milliseconds: 280), () {
       if (mounted) setState(() => _activeQuery = value.trim());
@@ -83,7 +83,7 @@ class _RoomSharedMediaPageState extends ConsumerState<RoomSharedMediaPage> {
 
   void _submitQuery(String value) {
     _debounce?.cancel();
-    _cancelPendingSearch();
+    if (value.trim() != _activeQuery) _cancelPendingSearch();
     setState(() {
       _query = value;
       _activeQuery = value.trim();
@@ -102,7 +102,8 @@ class _RoomSharedMediaPageState extends ConsumerState<RoomSharedMediaPage> {
     );
     if (!mounted ||
         ref.read(activeUserIdProvider) != account ||
-        filters == null) {
+        filters == null ||
+        _withoutKind(filters) == _filters) {
       return;
     }
     _cancelPendingSearch();

@@ -60,15 +60,25 @@ class _SearchFiltersDialogState extends ConsumerState<SearchFiltersDialog> {
   late String _sender = widget.filters.senderId ?? '';
   late DateTime? _start = _startDate(widget.filters);
   late DateTime? _end = _endDate(widget.filters);
-  late rust.MessageSearchKind? _kind = widget.filters.kind;
+  late rust.MessageSearchKind? _kind =
+      widget.filters.kind ??
+      (widget.requireKind ? rust.MessageSearchKind.image : null);
   String? _dateError;
 
   Future<void> _pickDate(bool start) async {
+    final first = DateTime(1970, 1, 2);
+    final last = DateTime(2100, 12, 31);
+    final selected = (start ? _start : _end) ?? DateTime.now();
+    final initial = selected.isBefore(first)
+        ? first
+        : selected.isAfter(last)
+        ? last
+        : selected;
     final date = await showDatePicker(
       context: context,
-      initialDate: (start ? _start : _end) ?? DateTime.now(),
-      firstDate: DateTime(1970, 1, 2),
-      lastDate: DateTime(2100, 12, 31),
+      initialDate: initial,
+      firstDate: first,
+      lastDate: last,
       helpText: start ? '开始日期（含当天）' : '结束日期（含当天）',
     );
     if (!mounted || date == null) return;

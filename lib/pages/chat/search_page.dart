@@ -207,10 +207,9 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
 
   void _onQueryChanged(String value) {
     _debounce?.cancel();
-    _cancelPendingMessageSearch();
+    if (value.trim() != _activeQuery) _cancelPendingMessageSearch();
     setState(() {
       _query = value;
-      _activeQuery = '';
     });
     _debounce = Timer(const Duration(milliseconds: 280), () {
       if (!mounted) return;
@@ -342,11 +341,7 @@ class _ChatSearchPageState extends ConsumerState<ChatSearchPage>
       key: const ValueKey('chat-search-field'),
       controller: _controller,
       focusNode: _focusNode,
-      hint: widget.sharedMedia
-          ? '聊天资料 · 可输入关键词筛选'
-          : _isRoomSearch
-          ? '搜索此聊天的消息'
-          : '搜索消息或聊天',
+      hint: _isRoomSearch ? '搜索此聊天的消息' : '搜索消息或聊天',
       textInputAction: TextInputAction.search,
       trailing: _query.isEmpty
           ? null
@@ -591,6 +586,7 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
   late final ScrollController _resultsScroll;
   bool _navigationAway = false;
   bool _hasSearched = false;
+  bool _retrySearchOnActivation = false;
   bool _restoringResults = false;
   @override
   void initState() {
@@ -648,6 +644,7 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
     _progressivePage = null;
     _restoringResults = false;
     _hasSearched = false;
+    _retrySearchOnActivation = false;
     _completedResults.clear();
     _terms = const [];
     _offset = 0;
@@ -669,6 +666,20 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
         oldWidget.roomId != widget.roomId) {
       _resetSearch();
     } else if (oldWidget.active != widget.active) {
+      if (_hasSearched) {
+        final provider = messageSearchProvider(_request);
+        if (!widget.active) {
+          final search = ref.read(provider);
+          _retrySearchOnActivation = search.isLoading || search.hasError;
+        } else if (_retrySearchOnActivation) {
+          _retrySearchOnActivation = false;
+          final request = _request;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || !widget.active || request != _request) return;
+            ref.invalidate(provider);
+          });
+        }
+      }
       _backfillGeneration++;
       _backfillRunning = false;
       _autoLoadScheduled = false;
@@ -751,7 +762,8 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
   }
 
   void _startHistoryBackfill(rust.MessageSearchPage page) {
-    if (page.historyComplete ||
+    if (!widget.active ||
+        page.historyComplete ||
         (widget.sharedMedia && page.hasMore) ||
         _historyExhausted ||
         _historyPaused ||
@@ -1003,16 +1015,23 @@ class _MessageSearchResultsState extends ConsumerState<_MessageSearchResults> {
 
   @override
   Widget build(BuildContext context) {
+    return TickerMode(
+      enabled: widget.active,
+      child: IgnorePointer(
+        ignoring: !widget.active,
+        child: _buildResults(context),
+      ),
+    );
+  }
+
+  Widget _buildResults(BuildContext context) {
     final colors = context.neu;
     final account = ref.watch(activeUserIdProvider);
     if (_searchAccount != account) {
       _searchAccount = account;
       _resetSearch();
     }
-    if (!widget.active) {
-      if (_hasSearched) {
-        ref.watch(messageSearchProvider(_request));
-      }
+    if (!widget.active && !_hasSearched) {
       return const SizedBox.shrink();
     }
     if (widget.query.isEmpty && !hasMessageSearchFilters(widget.filters)) {

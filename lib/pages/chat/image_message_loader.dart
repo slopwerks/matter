@@ -51,6 +51,7 @@ class ImageMessageLoader extends ChangeNotifier {
   final VoidCallback onLoaded;
   final bool thumbnailOnly;
   bool _disposed = false;
+  bool _resolutionPending = false;
   MediaPreparation? _imagePreparation;
   String? _resolvedUrl;
   Uint8List? _decryptedBytes;
@@ -111,6 +112,17 @@ class ImageMessageLoader extends ChangeNotifier {
     _isLoadingEncrypted = false;
     _encryptedLoadFailed = false;
     _resolveFailed = false;
+    _resolutionPending = false;
+  }
+
+  void pause() {
+    _decisionGeneration++;
+    if (!_resolutionPending) return;
+    _resolveGeneration++;
+    _imagePreparation?.cancel();
+    _resolutionPending = false;
+    _lastPolicy = null;
+    _isLoadingEncrypted = false;
   }
 
   bool updateThumbnailSize(int width, int height) {
@@ -198,6 +210,7 @@ class ImageMessageLoader extends ChangeNotifier {
       final preparation = _imagePreparation = MediaPreparation();
       generation = ++_resolveGeneration;
       started = true;
+      _resolutionPending = true;
       _resolveFailed = false;
       _update(() {
         _downloadBlocked = !allowThumbnail;
@@ -420,6 +433,7 @@ class ImageMessageLoader extends ChangeNotifier {
       }
     } finally {
       if (started && generation == _resolveGeneration) {
+        _resolutionPending = false;
         if (!_disposed) _update(() => _isLoadingEncrypted = false);
       }
     }

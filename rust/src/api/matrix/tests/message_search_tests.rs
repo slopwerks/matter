@@ -375,6 +375,88 @@ fn link_filter_finds_html_links_but_not_reply_quotes_or_unsafe_schemes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn filter_only_index_search_applies_sender_and_half_open_original_dates() {
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .logged_in_with_token(
+            "1234".to_owned(),
+            user_id!("@filter-only-index:localhost").to_owned(),
+            "FILTER_ONLY_INDEX".into(),
+        )
+        .on_builder(|builder| builder.search_index_store(SearchIndexStoreKind::InMemory))
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    let room_id = room_id!("!filter-only-index:localhost");
+    let events = EventFactory::new()
+        .room(room_id)
+        .sender(user_id!("@alice:localhost"));
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id)
+                .add_timeline_event(
+                    events
+                        .text_msg("before")
+                        .event_id(event_id!("$before"))
+                        .server_ts(999),
+                )
+                .add_timeline_event(
+                    events
+                        .text_msg("start")
+                        .event_id(event_id!("$start"))
+                        .server_ts(1_000),
+                )
+                .add_timeline_event(
+                    events
+                        .text_msg("inside")
+                        .event_id(event_id!("$inside"))
+                        .server_ts(1_999),
+                )
+                .add_timeline_event(
+                    events
+                        .text_msg("end")
+                        .event_id(event_id!("$end"))
+                        .server_ts(2_000),
+                )
+                .add_timeline_event(
+                    events
+                        .text_msg("other sender")
+                        .sender(user_id!("@bob:localhost"))
+                        .event_id(event_id!("$other-sender"))
+                        .server_ts(1_500),
+                ),
+        )
+        .await;
+    let filters = super::MessageSearchFilters {
+        sender_id: Some("@alice:localhost".to_owned()),
+        start_timestamp_ms: Some(1_000),
+        end_timestamp_ms: Some(2_000),
+        kind: None,
+    };
+    for room in [Some(room_id.to_string()), None] {
+        for (offset, expected, has_more) in [(0, "$inside", true), (1, "$start", false)] {
+            let page = super::search_execution::search_messages_with_client(
+                &client,
+                String::new(),
+                room.clone(),
+                (offset, 1),
+                Some(Vec::new()),
+                Some(filters.clone()),
+            )
+            .await
+            .unwrap();
+            assert!(page.terms.is_empty());
+            assert_eq!(page.results.len(), 1);
+            assert_eq!(page.results[0].event_id, expected);
+            assert_eq!(page.has_more, has_more);
+        }
+    }
+    server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn filter_only_search_paginates_after_sender_date_and_attachment_filters() {
     use super::{MessageSearchFilters, MessageSearchKind};
     use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
