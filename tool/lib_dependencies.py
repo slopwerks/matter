@@ -14,6 +14,7 @@ SKIP_LIBS = ['libapp.so', 'libflutter_linux_gtk.so', 'libgtk-3.so.0']
 # Set default here as well in case script is invoked standalone
 project_dir = Path(sys.path[0]).parent
 APPDIR_ROOT = Path(os.environ.get('APPDIR_ROOT', os.path.join(project_dir, 'build/custom/linux-appimage')))
+APPDIR_LIB = APPDIR_ROOT / 'opt' / 'matter' / 'lib'
 BUNDLE_DIR = Path(os.environ.get('BUNDLE_DIR', os.path.join(project_dir, 'build/linux/x64/release/bundle')))
 
 def process_file(path):
@@ -48,15 +49,15 @@ gtk_deps = process_file(BUNDLE_DIR / 'lib' / 'libflutter_linux_gtk.so')
 # Direct deps of executable
 direct_deps = process_file(BUNDLE_DIR / 'matter')
 for dep in direct_deps:
-    shutil.copy2(dep, APPDIR_ROOT / 'opt' / 'matter' / 'lib')
+    shutil.copy2(dep, APPDIR_LIB)
 
 lib_deps = process_libdir(BUNDLE_DIR / 'lib')
 # Deps of libs only referenced by executable
-indirect_deps = process_libdir(APPDIR_ROOT / 'opt' / 'matter' / 'lib')
+indirect_deps = process_libdir(APPDIR_LIB)
 
 extra_deps = process_file(BUNDLE_DIR / 'matter').union(lib_deps).union(indirect_deps).difference(gtk_deps)
 
 for dep in extra_deps:
     # Skips dependencies already copied in.
     if APPDIR_ROOT not in Path(dep).parents:
-        shutil.copy2(dep, APPDIR_ROOT / 'opt' / 'matter' / 'lib')
+        shutil.copy2(dep, APPDIR_LIB)
