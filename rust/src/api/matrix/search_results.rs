@@ -37,6 +37,7 @@ pub(super) async fn search_result_from_event(
     if event.kind.is_utd() {
         return None;
     }
+    let event_timestamp = event.timestamp()?;
     let raw_event = event.raw().clone();
     let event = event.raw().deserialize().ok()?;
     let matrix_sdk::ruma::events::AnySyncTimelineEvent::MessageLike(
@@ -46,7 +47,7 @@ pub(super) async fn search_result_from_event(
         return None;
     };
     let original = message.as_original()?;
-    let source_timestamp = u64::from(original.origin_server_ts.0);
+    let source_timestamp = u64::from(event_timestamp.0);
     let source_event_id = original.event_id.to_string();
     let sender_id = original.sender.to_string();
     if context
@@ -80,7 +81,7 @@ pub(super) async fn search_result_from_event(
     }
 
     let mut target_event_id = original.event_id.clone();
-    let mut timestamp = original.origin_server_ts;
+    let mut timestamp = event_timestamp;
     let mut is_edited = false;
     if let Some(matrix_sdk::ruma::events::room::message::Relation::Replacement(replacement)) =
         &original.content.relates_to
@@ -90,18 +91,11 @@ pub(super) async fn search_result_from_event(
         if let Some(original_timestamp) = original_timestamp {
             timestamp = original_timestamp;
         } else {
-            let target = room
+            timestamp = room
                 .load_or_fetch_event(&target_event_id, None)
                 .await
                 .ok()
-                .and_then(|event| event.raw().deserialize().ok());
-            if let Some(target) = target {
-                timestamp = target.origin_server_ts();
-            } else if context.filters.start_timestamp_ms.is_some()
-                || context.filters.end_timestamp_ms.is_some()
-            {
-                return None;
-            }
+                .and_then(|event| event.timestamp())?;
         }
     }
 

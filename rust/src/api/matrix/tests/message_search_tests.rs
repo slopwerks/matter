@@ -12,6 +12,7 @@ use matrix_sdk::{
     test_utils::mocks::{MatrixMockServer, RoomMessagesResponseTemplate},
 };
 use matrix_sdk_base::linked_chunk::{ChunkIdentifier, ChunkMetadata};
+use matrix_sdk_search::index::builder::RoomIndexBuilder;
 use matrix_sdk_test::{event_factory::EventFactory, JoinedRoomBuilder};
 use tantivy::{
     collector::TopDocs,
@@ -562,6 +563,386 @@ async fn all_media_categories_search_cached_events_without_index_hydration() {
         if index < 4 {
             assert!(results[0].0.media.is_some());
         }
+    }
+    server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn original_time_migration_replays_cache_despite_legacy_completion_marker() {
+    use super::test_support::{AccountTestState, ACCOUNT_TEST_LOCK};
+    let _lock = ACCOUNT_TEST_LOCK.lock().await;
+    let _state = AccountTestState::capture().await;
+    let directory = tempfile::tempdir().unwrap();
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .logged_in_with_token(
+            "1234".to_owned(),
+            user_id!("@time-migration:localhost").to_owned(),
+            "TIME_MIGRATION".into(),
+        )
+        .on_builder(|builder| builder.search_index_store(SearchIndexStoreKind::InMemory))
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    let room_id = room_id!("!time-migration:localhost");
+    let events = EventFactory::new()
+        .room(room_id)
+        .sender(user_id!("@alice:localhost"));
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id)
+                .set_timeline_limited()
+                .set_timeline_prev_batch("migration-cursor")
+                .add_timeline_event(
+                    events
+                        .text_msg("migration needle")
+                        .event_id(event_id!("$migration-original"))
+                        .server_ts(1_123),
+                ),
+        )
+        .await;
+    let room = client.get_room(room_id).unwrap();
+    let account = client.user_id().unwrap().to_string();
+    super::CLIENTS.write().await.insert(
+        account,
+        super::ClientEntry {
+            client: client.clone(),
+            data_dir: String::new(),
+            search_index_dir: directory.path().to_owned(),
+            instance_id: u64::MAX,
+            room_key_task: tokio::spawn(std::future::pending()),
+        },
+    );
+    let marker = super::search_cached_backfill::persisted_search_backfill_marker(&client, &room)
+        .await
+        .unwrap();
+    assert_eq!(
+        marker.parent().unwrap().file_name().unwrap(),
+        ".cache-backfilled-v2"
+    );
+    let legacy = directory
+        .path()
+        .join(".cache-backfilled-v1")
+        .join(marker.file_name().unwrap());
+    tokio::fs::create_dir_all(legacy.parent().unwrap())
+        .await
+        .unwrap();
+    tokio::fs::write(&legacy, b"complete").await.unwrap();
+    assert!(
+        !super::search_cached_backfill::cached_search_backfill_complete(&client, &room)
+            .await
+            .unwrap()
+    );
+    let query = "needle AND original_timestamp_ms:[1123 TO 1124}";
+    for _ in 0..2 {
+        let (complete, count) =
+            super::search_cached_backfill::backfill_cached_search_index_page(&client, &room)
+                .await
+                .unwrap();
+        assert!(complete);
+        assert_eq!(count, 1);
+        assert_eq!(room.search(query, 10, None).await.unwrap().len(), 1);
+        assert!(legacy.exists());
+        assert!(marker.exists());
+        tokio::fs::remove_file(&marker).await.unwrap();
+    }
+    server
+        .mock_room_messages()
+        .match_from("migration-cursor")
+        .ok(RoomMessagesResponseTemplate::default().events(vec![events
+            .text_msg("older needle")
+            .event_id(event_id!("$migration-older"))
+            .server_ts(1_000)]))
+        .mock_once()
+        .mount()
+        .await;
+    let progress = super::search_history::load_older_search_history(&client, &room)
+        .await
+        .unwrap();
+    assert_eq!(progress, (true, 1));
+    server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn indexed_edits_keep_original_milliseconds_across_replays_and_redactions() {
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContentWithoutRelation;
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .on_builder(|builder| builder.search_index_store(SearchIndexStoreKind::InMemory))
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    let room_id = room_id!("!indexed-original-time:localhost");
+    let original_id = event_id!("$indexed-original");
+    let edit_id = event_id!("$indexed-edit");
+    let events = EventFactory::new()
+        .room(room_id)
+        .sender(user_id!("@alice:localhost"));
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id).add_timeline_event(
+                events
+                    .text_msg("needle original")
+                    .event_id(original_id)
+                    .server_ts(1_123),
+            ),
+        )
+        .await;
+    let room = client.get_room(room_id).unwrap();
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id).add_timeline_event(
+                events
+                    .text_msg("* needle edited")
+                    .edit(
+                        original_id,
+                        RoomMessageEventContentWithoutRelation::text_plain("needle edited"),
+                    )
+                    .event_id(edit_id)
+                    .server_ts(10_000),
+            ),
+        )
+        .await;
+    let query = "needle AND original_timestamp_ms:[1123 TO 1124}";
+    assert_eq!(room.search(query, 10, None).await.unwrap()[0].1, edit_id);
+    assert!(room
+        .search("needle AND original_timestamp_ms:[1124 TO *]", 10, None)
+        .await
+        .unwrap()
+        .is_empty());
+    let (cache, _handles) = room.event_cache().await.unwrap();
+    let rules = room.clone_info().room_version_rules_or_default().redaction;
+    for id in [original_id, edit_id, original_id] {
+        let mut cached = cache.find_event(id).await.unwrap().unwrap();
+        cached.timestamp = None;
+        client
+            .search_index()
+            .lock()
+            .await
+            .handle_timeline_event(cached, &cache, room_id, &rules)
+            .await
+            .unwrap();
+        assert_eq!(room.search(query, 10, None).await.unwrap()[0].1, edit_id);
+    }
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id).add_timeline_event(
+                events
+                    .text_msg("* needle older")
+                    .edit(
+                        original_id,
+                        RoomMessageEventContentWithoutRelation::text_plain("needle older"),
+                    )
+                    .event_id(event_id!("$indexed-older-edit"))
+                    .server_ts(9_000),
+            ),
+        )
+        .await;
+    assert_eq!(room.search(query, 10, None).await.unwrap()[0].1, edit_id);
+    let directory = tempfile::tempdir().unwrap();
+    let disk_store = SearchIndexStoreKind::UnencryptedDirectory(directory.path().to_owned());
+    {
+        let disk_index =
+            matrix_sdk::search_index::SearchIndex::new(Default::default(), disk_store.clone());
+        disk_index
+            .lock()
+            .await
+            .handle_timeline_event(
+                cache.find_event(edit_id).await.unwrap().unwrap(),
+                &cache,
+                room_id,
+                &rules,
+            )
+            .await
+            .unwrap();
+    }
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id).add_timeline_event(
+                events
+                    .text_msg("* needle spoof")
+                    .edit(
+                        original_id,
+                        RoomMessageEventContentWithoutRelation::text_plain("needle spoof"),
+                    )
+                    .sender(user_id!("@bob:localhost"))
+                    .event_id(event_id!("$indexed-spoof"))
+                    .server_ts(20_000),
+            ),
+        )
+        .await;
+    assert_eq!(room.search(query, 10, None).await.unwrap()[0].1, edit_id);
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id).add_timeline_event(
+                events
+                    .redaction(edit_id)
+                    .event_id(event_id!("$indexed-redaction"))
+                    .server_ts(30_000),
+            ),
+        )
+        .await;
+    assert_eq!(
+        room.search(query, 10, None).await.unwrap()[0].1,
+        event_id!("$indexed-older-edit")
+    );
+    assert!(room.search("edited", 10, None).await.unwrap().is_empty());
+    let reopened = matrix_sdk::search_index::SearchIndex::new(Default::default(), disk_store);
+    reopened
+        .lock()
+        .await
+        .handle_timeline_event(
+            cache
+                .find_event(event_id!("$indexed-redaction"))
+                .await
+                .unwrap()
+                .unwrap(),
+            &cache,
+            room_id,
+            &rules,
+        )
+        .await
+        .unwrap();
+    let disk_index = RoomIndexBuilder::new_on_disk(directory.path().to_owned(), room_id)
+        .unencrypted()
+        .build()
+        .unwrap();
+    assert_eq!(
+        disk_index.search(query, 10, None).unwrap()[0].1,
+        event_id!("$indexed-older-edit")
+    );
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id).add_timeline_event(
+                events
+                    .redaction(event_id!("$indexed-older-edit"))
+                    .event_id(event_id!("$indexed-older-redaction"))
+                    .server_ts(40_000),
+            ),
+        )
+        .await;
+    assert_eq!(
+        room.search(query, 10, None).await.unwrap()[0].1,
+        original_id
+    );
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id).add_timeline_event(
+                events
+                    .redaction(original_id)
+                    .event_id(event_id!("$indexed-original-redaction"))
+                    .server_ts(50_000),
+            ),
+        )
+        .await;
+    assert!(room.search(query, 10, None).await.unwrap().is_empty());
+    server.verify_and_reset().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_pages_order_original_times_before_recent_edits_and_break_ties_by_original_id() {
+    use matrix_sdk::ruma::{
+        events::room::message::RoomMessageEventContentWithoutRelation, OwnedEventId,
+    };
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .on_builder(|builder| builder.search_index_store(SearchIndexStoreKind::InMemory))
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    let room_id = room_id!("!original-time-pages:localhost");
+    let events = EventFactory::new()
+        .room(room_id)
+        .sender(user_id!("@alice:localhost"));
+    let mut builder = JoinedRoomBuilder::new(room_id);
+    for index in 0..40 {
+        let id = OwnedEventId::try_from(format!("$old-{index:02}")).unwrap();
+        let edit_id = OwnedEventId::try_from(format!("$edit-{index:02}")).unwrap();
+        builder = builder
+            .add_timeline_event(events.text_msg("needle old").event_id(&id).server_ts(1_100))
+            .add_timeline_event(
+                events
+                    .text_msg("* needle edited")
+                    .edit(
+                        &id,
+                        RoomMessageEventContentWithoutRelation::text_plain("needle edited"),
+                    )
+                    .event_id(&edit_id)
+                    .server_ts(20_000 + index),
+            );
+    }
+    for (id, timestamp) in [
+        (event_id!("$newer-a"), 1_101),
+        (event_id!("$newer-z"), 1_101),
+        (event_id!("$newest"), 1_102),
+    ] {
+        builder = builder.add_timeline_event(
+            events
+                .text_msg("needle new")
+                .event_id(id)
+                .server_ts(timestamp),
+        );
+    }
+    server.sync_room(&client, builder).await;
+    let room = client.get_room(room_id).unwrap();
+    let ids = room
+        .search("needle", 3, None)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, id)| id.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["$newest", "$newer-z", "$newer-a"]);
+    let filtered = super::search_execution::search_messages_with_client(
+        &client,
+        "needle".to_owned(),
+        Some(room_id.to_string()),
+        (0, 10),
+        Some(Vec::new()),
+        Some(super::MessageSearchFilters {
+            start_timestamp_ms: Some(1_101),
+            end_timestamp_ms: Some(1_102),
+            ..Default::default()
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        filtered
+            .results
+            .iter()
+            .map(|result| result.event_id.as_str())
+            .collect::<Vec<_>>(),
+        ["$newer-z", "$newer-a"]
+    );
+    for (offset, expected) in [
+        (0, "$newest"),
+        (1, "$newer-z"),
+        (2, "$newer-a"),
+        (3, "$old-39"),
+    ] {
+        let page = search_messages_with_client(
+            &client,
+            "needle".to_owned(),
+            Some(room_id.to_string()),
+            offset,
+            1,
+            Some(Vec::new()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.results[0].event_id, expected);
     }
     server.verify_and_reset().await;
 }

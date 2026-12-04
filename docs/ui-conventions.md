@@ -238,11 +238,18 @@ Media history backfills also feed the Tantivy index because they advance the
 shared event-cache cursor, but track completion separately so they never skip
 the legacy cached-index migration. Keyword searches without a category retain
 the full-text index path and share the same event cache and history cursor.
-Date filters are checked against the original message timestamp after hydration.
-The SDK index can store an edit's timestamp in its `date` field, so applying the
-original-message date range directly to that field would omit messages edited
-outside the selected range. Range pushdown requires an index migration that
-preserves the original timestamp for edits and missing timestamp metadata.
+Search dates refer to the original message's SDK-validated timestamp, not the
+time of an edit or redaction. The index stores `original_timestamp_ms` as an
+integer and applies sender/date filters before hydration, preserving millisecond
+precision and the half-open date interval. Hydration still validates filters.
+Index and result ordering both use original time followed by original event ID,
+newest first. Events without a recoverable original time are excluded rather
+than being assigned an edit time or Unix epoch.
+The `matrix-sdk` patch covers automatic indexing and explicit backfill. New
+indexes live under `search_index/original-time-v1/`; legacy indexes and their
+keys remain untouched. The `.cache-backfilled-v2` marker triggers a fresh bounded
+walk of cached events, independent of the remote-history cursor. An interrupted
+walk can replay events after restart without treating the old marker as complete.
 
 Opening a search hit in chat keeps its query, filters, scope and loaded results
 in an account-bound navigation session. A floating toolbar above the composer

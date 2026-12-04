@@ -12,7 +12,7 @@ diagnostic-logging = []
 
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
-matrix-sdk = { version = "0.19.1", default-features = false, features = [
+matrix-sdk = { version = "=0.19.1", default-features = false, features = [
   "e2e-encryption",
   "bundled-sqlite",
   "experimental-search",
@@ -60,10 +60,11 @@ webpki-roots = "1"
 [dev-dependencies]
 wiremock = "0.6.5"
 tantivy = "0.26.2"
-matrix-sdk = { version = "0.19.1", default-features = false, features = ["testing"] }
+matrix-sdk = { version = "=0.19.1", default-features = false, features = ["testing"] }
 matrix-sdk-test = "0.19.1"
 
 [patch.crates-io]
+matrix-sdk = { path = "vendor/matrix-sdk" }
 matrix-sdk-search = { path = "vendor/matrix-sdk-search" }
 
 [profile.release]

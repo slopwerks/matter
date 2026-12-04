@@ -35,10 +35,19 @@ impl MessageSearchFilters {
     pub(super) fn index_query(&self, terms: &[String]) -> String {
         let text = message_search_index_query(terms);
         let text = if text.is_empty() { "*" } else { &text };
-        match &self.sender_id {
-            Some(sender) => format!("({text}) AND sender:\"{}\"", escape_tantivy_phrase(sender)),
-            None => text.to_owned(),
+        let start = self.start_timestamp_ms.unwrap_or(0);
+        let range = match self.end_timestamp_ms {
+            Some(end) => format!("[{start} TO {end}}}"),
+            None => format!("[{start} TO *]"),
+        };
+        let mut query = format!("({text}) AND original_timestamp_ms:{range}");
+        if let Some(sender) = &self.sender_id {
+            query.push_str(&format!(
+                " AND sender:\"{}\"",
+                escape_tantivy_phrase(sender)
+            ));
         }
+        query
     }
 
     pub(super) fn matches_timestamp(&self, timestamp: u64) -> bool {

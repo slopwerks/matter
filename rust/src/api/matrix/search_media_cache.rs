@@ -91,7 +91,9 @@ pub(super) async fn search(
         let Some(original) = message.as_original() else {
             continue;
         };
-        let timestamp = original.origin_server_ts;
+        let Some(timestamp) = event.timestamp() else {
+            continue;
+        };
         if let Some(Relation::Replacement(replacement)) = &original.content.relates_to {
             edits
                 .entry(replacement.event_id.clone())
