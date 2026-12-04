@@ -7,7 +7,7 @@
   <summary>Chat on Matrix</summary>
 
   <description>
-      <p>A new Flutter project.</p>
+      <p>Matter is a cross-platform Matrix client built with Flutter and the Rust Matrix SDK, supporting end-to-end encrypted messaging, multi-account switching, spaces, stickers, and media attachments.</p>
   </description>
 
   <launchable type="desktop-id">moe.aks.matter.desktop</launchable>

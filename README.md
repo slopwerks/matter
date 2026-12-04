@@ -40,9 +40,9 @@ On native platforms, ordinary HTTP audio is downloaded to an account-scoped spoo
 
 ### Linux specific notes
 
-`tool/prep_appimage.sh` can construst a (mostly) standard-compliant AppDir from a finished `flutter build` run, which you can then run appimagetool against.
+`tool/prep_appimage.sh` can construct a mostly standard-compliant AppDir from a finished `flutter build linux --release` run, which you can then run `appimagetool` against.
 
-However, dependency handling is still very fragile. All .so files generated within the bundle will be carried over, but *their* dependencies will be `ld` searched from the host system. [Flutter documentation](https://docs.flutter.dev/platform-integration/linux/building#prepare-linux-apps-for-distribution) has some tips, and some extra libraries like `{,ayatana-}appindicator` may be required depending on the environment in which the original bundle is built.
+However, dependency handling is still fragile. All `.so` files generated within the bundle will be carried over, but *their* dependencies will be `ld.so` searched from the host system. [Flutter documentation](https://docs.flutter.dev/platform-integration/linux/building#prepare-linux-apps-for-distribution) has some tips, and some extra libraries like `{,ayatana-}appindicator` may be required depending on the environment in which the original bundle is built.
 
 ### macOS/iOS specific notes
 
