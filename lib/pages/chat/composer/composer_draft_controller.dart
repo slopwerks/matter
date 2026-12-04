@@ -4,12 +4,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../features/markdown/markdown_source_store.dart';
 import '../../../providers/chat_provider.dart';
 import '../../../providers/mutable_state.dart';
+import '../../../providers/persistent_composer_state.dart';
 import '../../../src/rust/api/matrix.dart' as rust;
 
-/// In-memory draft text, isolated by both account and room.
+export '../../../providers/persistent_composer_state.dart'
+    show captureComposerState;
+
+/// Persisted draft text, isolated by both account and room.
 final messageDraftProvider =
     NotifierProvider.family<MutableState<String>, String, RoomAccountKey>(
-      (key) => AccountScopedMutableState('', key.userId),
+      (key) => PersistentComposerState(
+        '',
+        key,
+        'text',
+        decode: (value) => value as String,
+        encode: (value) => value,
+      ),
     );
 
 /// In-progress edit text, matched by event id so an older edit never becomes
@@ -19,7 +29,23 @@ final editingDraftProvider =
       MutableState<({String editingId, String text})?>,
       ({String editingId, String text})?,
       RoomAccountKey
-    >((key) => AccountScopedMutableState(null, key.userId));
+    >(
+      (key) => PersistentComposerState(
+        null,
+        key,
+        'edit',
+        decode: (value) {
+          final edit = value as Map<String, dynamic>;
+          return (
+            editingId: edit['editingId'] as String,
+            text: edit['text'] as String,
+          );
+        },
+        encode: (value) => value == null
+            ? null
+            : {'editingId': value.editingId, 'text': value.text},
+      ),
+    );
 
 /// The edit being sent, shared across responsive input remounts.
 final editingSendInFlightProvider =
@@ -37,7 +63,14 @@ class ComposerDraftController {
     required this.onTextRestored,
     required this.onEditingCancelled,
     required this.onTextChanged,
-  });
+  }) {
+    _draftState = captureComposerState(
+      ref.read(messageDraftProvider(draftKey).notifier),
+    );
+    _editDraftState = captureComposerState(
+      ref.read(editingDraftProvider(draftKey).notifier),
+    );
+  }
 
   final WidgetRef ref;
   final RoomAccountKey draftKey;
@@ -45,6 +78,8 @@ class ComposerDraftController {
   final VoidCallback onTextRestored;
   final VoidCallback onEditingCancelled;
   final VoidCallback onTextChanged;
+  late final MutableState<String> _draftState;
+  late final MutableState<({String editingId, String text})?> _editDraftState;
 
   static const _sourceStore = MarkdownSourceStore();
   String? _lastEditingId;
@@ -59,12 +94,12 @@ class ComposerDraftController {
   }
 
   void saveText() {
+    if (_disposed || !_draftState.mounted) return;
     final editing = ref.read(editingMessageProvider(draftKey));
     if (editing == null) {
-      ref.read(messageDraftProvider(draftKey).notifier).value =
-          textController.text;
+      _draftState.value = textController.text;
     } else {
-      ref.read(editingDraftProvider(draftKey).notifier).value = (
+      _editDraftState.value = (
         editingId: editing.id,
         text: textController.text,
       );
@@ -115,7 +150,8 @@ class ComposerDraftController {
   Future<void> _prefillEditingSource(rust.ChatMessage editing) async {
     // Capture the surviving notifier before awaits: the WidgetRef may be
     // disposed while a full-screen composer keeps updating the edit draft.
-    final editDraftState = ref.read(editingDraftProvider(draftKey).notifier);
+    final editDraftState = _editDraftState;
+    if (_disposed || !editDraftState.mounted) return;
     var pending = editDraftState.value;
     String? source;
     try {
@@ -147,11 +183,16 @@ class ComposerDraftController {
     } catch (error) {
       debugPrint('Failed to restore markdown source: $error');
     }
-    if (_disposed || _lastEditingId != editing.id) return;
-    textController.text = source ?? editing.content;
-    textController.selection = TextSelection.collapsed(
-      offset: textController.text.length,
+    if (_disposed || !editDraftState.mounted || _lastEditingId != editing.id) {
+      return;
+    }
+    final text = source ?? editing.content;
+    textController.removeListener(onTextChanged);
+    textController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
     );
+    textController.addListener(onTextChanged);
     if (_sourceLoadingId == editing.id) _sourceLoadingId = null;
     onTextRestored();
   }

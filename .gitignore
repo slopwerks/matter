@@ -95,3 +95,6 @@ local.properties
 
 .pi/
 /docs/
+
+# AppImage packaging
+*.AppImage
