@@ -169,6 +169,7 @@ pub(in crate::api::matrix) fn message_to_chat_message(
             result.image_url = image_url;
             result.media_source_json = serde_json::to_string(&video.source).ok();
             result.thumbnail_source_json = video_thumbnail_source(video);
+            result.filename = Some(video.filename().to_owned());
             result.file_size = video
                 .info
                 .as_deref()

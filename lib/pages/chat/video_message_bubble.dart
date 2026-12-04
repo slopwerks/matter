@@ -62,8 +62,9 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
   PreparedMediaSource? _preparedSource;
   Object? _error;
   bool _preparing = false;
+  bool _openWhenReady = false;
   int _initializationId = 0;
-  double _previewVolume = 100;
+  double _previewVolume = 1.0;
   MediaPreparation? _preparation;
   Route<void>? _previewRoute;
 
@@ -105,6 +106,7 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     if (mounted) {
       setState(() {
         _preparing = false;
+        _openWhenReady = false;
         _error = null;
       });
     }
@@ -133,8 +135,14 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
   }
 
   Future<void> _initialize({bool openPreview = true}) async {
-    if (_preparing) return;
-    setState(() => _preparing = true);
+    if (_preparing) {
+      if (openPreview) setState(() => _openWhenReady = true);
+      return;
+    }
+    setState(() {
+      _preparing = true;
+      _openWhenReady = openPreview;
+    });
     final initializationId = ++_initializationId;
     _preparation?.cancel();
     _closePreview();
@@ -196,12 +204,12 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
         _preparing = false;
       });
       widget.onLoaded?.call();
-      if (openPreview) unawaited(_openPreview(context, controller));
+      if (_openWhenReady) unawaited(_openPreview(context, controller));
     } catch (error) {
       await _disposeVideoSource(controller, preparedSource);
       if (mounted && initializationId == _initializationId) {
         setState(() {
-          _error = error;
+          if (_openWhenReady) _error = error;
           _preparing = false;
         });
       }
@@ -275,7 +283,7 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
                 child: controller == null
                     ? _buildPlaceholder(_error != null, foreground)
                     : controller.error != null
-                    ? _buildPlaceholder(true, foreground)
+                    ? _buildPlaceholder(_openWhenReady, foreground)
                     : _buildPlayer(context, controller, radius),
               ),
               widget.metadata,
@@ -336,7 +344,9 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
       label: failed ? '重试播放视频' : '播放视频',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: _preparing ? null : () => unawaited(_initialize()),
+        onTap: _preparing && _openWhenReady
+            ? null
+            : () => unawaited(_initialize()),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -353,7 +363,7 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
                   color: Colors.black54,
                   shape: BoxShape.circle,
                 ),
-                child: _preparing
+                child: _preparing && _openWhenReady
                     ? const Padding(
                         padding: EdgeInsets.all(14),
                         child: CircularProgressIndicator(
@@ -370,7 +380,7 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
                       ),
               ),
             ),
-            if (failed || _preparing)
+            if (failed || (_preparing && _openWhenReady))
               Positioned(
                 left: 8,
                 top: 8,
@@ -390,6 +400,7 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
                 child: Text(
                   '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
                   style: const TextStyle(
+                    fontFeatures: [FontFeature.tabularFigures()],
                     color: Colors.white,
                     backgroundColor: Colors.black54,
                     fontSize: 12,

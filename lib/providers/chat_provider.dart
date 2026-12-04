@@ -1949,6 +1949,7 @@ LocalOutgoingMessage copyLocalOutgoingMessageWithId(
       msgType: message.msgType,
       imageUrl: message.imageUrl,
       mediaSourceJson: message.mediaSourceJson,
+      thumbnailSourceJson: message.thumbnailSourceJson,
       imageWidth: message.imageWidth,
       imageHeight: message.imageHeight,
       filename: message.filename,

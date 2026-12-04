@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image/image.dart' as img;
 import 'package:matter/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,34 +9,14 @@ import 'package:matter/pages/chat/video_message_bubble.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/neu_test_theme.dart';
-
-class _CoverApi implements RustLibApi {
-  final covers = <String>[];
-  final png = Uint8List.fromList(
-    img.encodePng(
-      img.Image(width: 16, height: 9)..clear(img.ColorRgb8(255, 0, 0)),
-    ),
-  );
-
-  @override
-  Future<Uint8List> crateApiMatrixDownloadMediaSourceBytes({
-    required String mediaSourceJson,
-    int? maxSizeBytes,
-  }) async {
-    covers.add(mediaSourceJson);
-    return png;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+import 'support/video_cover_api.dart';
 
 void main() {
   testWidgets('cover bytes reach a decoded image without downloading video', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
-    final api = _CoverApi();
+    final api = VideoCoverApi();
     RustLib.initMock(api: api);
     addTearDown(RustLib.dispose);
     const events = MethodChannel(

@@ -16,6 +16,7 @@ import 'attachment_media_utils.dart';
 import 'blurhash_codec.dart';
 import 'send_flight.dart';
 import 'latest_message_control.dart';
+import 'video_cover.dart';
 
 /// Owns attachment batches and optimistic messages independently of panel layout.
 /// Host callbacks preserve preview-route and shared-draft lifetime decisions.
@@ -315,8 +316,8 @@ class AttachmentSendController {
               mimeType: 'image/jpeg',
               compress: false,
             );
-            thumbnail = rust.VideoMessageThumbnail(
-              data: prepared.bytes,
+            thumbnail = videoCover(
+              prepared.bytes,
               width: prepared.width,
               height: prepared.height,
             );

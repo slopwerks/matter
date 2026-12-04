@@ -13,6 +13,7 @@ import '../../src/rust/api/matrix.dart' as rust;
 import 'cached_chat_image.dart';
 import 'chat_media_source.dart';
 import 'media_preparation.dart';
+import 'prepared_media_source.dart';
 
 /// Inputs used to decide and resolve an image transfer, without layout state.
 class ImageBubbleSource {
@@ -257,6 +258,47 @@ class ImageMessageLoader extends ChangeNotifier {
             ? null
             : await cachedChatImageBytes(ref, resolved, source.roomId);
         if (!isCurrent()) return;
+        final managedKey = source.mediaSourceJson;
+        final owner = accountKey != null && source.roomId != null
+            ? StorageOwner(accountKey, source.roomId!)
+            : null;
+        if (stickerBytes == null &&
+            source.boundedPreview &&
+            !kIsWeb &&
+            resolved == null &&
+            accountKey != null &&
+            managedKey != null) {
+          Future<Uint8List?> readCover() => readManagedMediaBytes(
+            account: accountKey,
+            key: managedKey,
+            filename: filename,
+            kind: StorageKind.image,
+            maxBytes: stickerByteLimit!,
+            owner: owner,
+          );
+          stickerBytes = await readCover();
+          if (stickerBytes == null) {
+            final prepared = await prepareManagedMedia(
+              account: accountKey,
+              key: managedKey,
+              filename: filename,
+              kind: StorageKind.image,
+              owner: owner,
+              load: () async {
+                final bytes = await rust.downloadMediaSourceBytes(
+                  mediaSourceJson: managedKey,
+                  maxSizeBytes: stickerByteLimit!,
+                );
+                return prepareDecryptedMediaSource(bytes, filename);
+              },
+            );
+            try {
+              stickerBytes = await readCover();
+            } finally {
+              await prepared.cleanup();
+            }
+          }
+        }
         if (stickerBytes == null) {
           stickerBytes = await rust.downloadMediaSourceBytes(
             mediaSourceJson: source.mediaSourceJson ?? jsonEncode(imageUrl),

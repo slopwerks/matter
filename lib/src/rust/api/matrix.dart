@@ -11,7 +11,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'matrix.freezed.dart';
 
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SyncNotification`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Initialize persisted logging before startup session discovery begins.
 void initializeLogStore({required String dataDir}) =>
@@ -615,6 +615,7 @@ Future<void> sendVideoMessage({
   required String accountUserId,
   required String roomId,
   required List<int> videoData,
+  VideoMessageThumbnail? thumbnail,
   required String filename,
   String? mimeType,
   int? width,
@@ -625,6 +626,7 @@ Future<void> sendVideoMessage({
   accountUserId: accountUserId,
   roomId: roomId,
   videoData: videoData,
+  thumbnail: thumbnail,
   filename: filename,
   mimeType: mimeType,
   width: width,
@@ -1558,6 +1560,9 @@ class ChatMessage {
 
   /// Serialized Matrix MediaSource. Required to download encrypted media.
   final String? mediaSourceJson;
+
+  /// Serialized video cover MediaSource, independently encrypted when needed.
+  final String? thumbnailSourceJson;
   final int? imageWidth;
   final int? imageHeight;
 
@@ -1615,6 +1620,7 @@ class ChatMessage {
     required this.msgType,
     this.imageUrl,
     this.mediaSourceJson,
+    this.thumbnailSourceJson,
     this.imageWidth,
     this.imageHeight,
     this.filename,
@@ -1649,6 +1655,7 @@ class ChatMessage {
       msgType.hashCode ^
       imageUrl.hashCode ^
       mediaSourceJson.hashCode ^
+      thumbnailSourceJson.hashCode ^
       imageWidth.hashCode ^
       imageHeight.hashCode ^
       filename.hashCode ^
@@ -1685,6 +1692,7 @@ class ChatMessage {
           msgType == other.msgType &&
           imageUrl == other.imageUrl &&
           mediaSourceJson == other.mediaSourceJson &&
+          thumbnailSourceJson == other.thumbnailSourceJson &&
           imageWidth == other.imageWidth &&
           imageHeight == other.imageHeight &&
           filename == other.filename &&
@@ -3078,4 +3086,25 @@ class VerificationEmoji {
           runtimeType == other.runtimeType &&
           symbol == other.symbol &&
           description == other.description;
+}
+
+/// Small video cover extracted before sending; encrypted like its video.
+class VideoMessageThumbnail {
+  final Uint8List data;
+  final int? width;
+  final int? height;
+
+  const VideoMessageThumbnail({required this.data, this.width, this.height});
+
+  @override
+  int get hashCode => data.hashCode ^ width.hashCode ^ height.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VideoMessageThumbnail &&
+          runtimeType == other.runtimeType &&
+          data == other.data &&
+          width == other.width &&
+          height == other.height;
 }
