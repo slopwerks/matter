@@ -7,6 +7,7 @@ import '../../providers/chat_provider.dart';
 import '../../theme/neu_colors.dart';
 import '../../theme/material_theme.dart';
 import 'timeline/timeline_bubble_frame.dart';
+import 'timeline/timeline_inset_scope.dart';
 
 enum SendFlightKind { text, sticker }
 
@@ -185,6 +186,14 @@ class _SendFlightTargetState extends State<SendFlightTarget> {
   String? _scheduledFlightId;
 
   String get _flightId => widget.flightId ?? sendFlightId(widget.messageId);
+  ValueNotifier<double>? _timelineInset;
+  double get _bottomInset => _timelineInset?.value ?? widget.bottomInset;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _timelineInset = TimelineInsetScope.maybeOf(context);
+  }
 
   @override
   void initState() {
@@ -319,13 +328,13 @@ class _SendFlightTargetState extends State<SendFlightTarget> {
 
     final lockedEnd = lockedTargetRect();
     final end = lockedEnd ?? inOverlay(spec.sourceRect);
-    final initialBottomInset = widget.bottomInset;
+    final initialBottomInset = _bottomInset;
 
     Rect? resolveEnd() {
       if (!widget.lockEndAtLatest) return targetRect();
       if (lockedEnd == null) return null;
       // Follow composer reflow without chasing a row moved by newer messages.
-      return lockedEnd.translate(0, initialBottomInset - widget.bottomInset);
+      return lockedEnd.translate(0, initialBottomInset - _bottomInset);
     }
 
     final overlayCompleter = Completer<void>();

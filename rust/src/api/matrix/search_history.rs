@@ -13,7 +13,7 @@ pub(super) async fn load_older_search_history(
             format!("Failed to open the room search cache: {error}"),
         )
     })?;
-    let started = std::time::Instant::now();
+    let started = search_metrics::start();
     let outcome = room_cache
         .pagination()
         .run_backwards_once(SEARCH_HISTORY_BATCH_SIZE)
