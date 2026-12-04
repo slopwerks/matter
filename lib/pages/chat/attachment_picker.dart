@@ -413,7 +413,7 @@ class AttachmentPickerState extends State<AttachmentPicker> {
 
     return ValueListenableBuilder<double>(
       valueListenable: _sheetExtent,
-      builder: (context, extent, _) {
+      builder: (context, extent, child) {
         final visibleHeight = (extent * maxHeight).clamp(
           widget.height,
           maxHeight,
@@ -421,42 +421,42 @@ class AttachmentPickerState extends State<AttachmentPicker> {
         return SizedBox(
           width: double.infinity,
           height: visibleHeight,
-          child: ClipRect(
-            child: OverflowBox(
-              alignment: Alignment.bottomCenter,
-              minHeight: maxHeight,
-              maxHeight: maxHeight,
-              child: SizedBox(
-                width: double.infinity,
-                height: maxHeight,
-                child: NotificationListener<DraggableScrollableNotification>(
-                  onNotification: (notification) {
-                    if ((_sheetExtent.value - notification.extent).abs() >
-                        0.0005) {
-                      _sheetExtent.value = notification.extent;
-                      widget.onHeightChanged(notification.extent * maxHeight);
-                    }
-                    return false;
-                  },
-                  child: DraggableScrollableSheet(
-                    controller: _sheetController,
-                    expand: false,
-                    initialChildSize: minSize,
-                    minChildSize: minSize,
-                    maxChildSize: 1,
-                    builder: (context, scrollController) => _buildSheet(
-                      context,
-                      scrollController,
-                      maxHeight: maxHeight,
-                      minSize: minSize,
-                    ),
-                  ),
+          child: child,
+        );
+      },
+      child: ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.bottomCenter,
+          minHeight: maxHeight,
+          maxHeight: maxHeight,
+          child: SizedBox(
+            width: double.infinity,
+            height: maxHeight,
+            child: NotificationListener<DraggableScrollableNotification>(
+              onNotification: (notification) {
+                if ((_sheetExtent.value - notification.extent).abs() > 0.0005) {
+                  _sheetExtent.value = notification.extent;
+                  widget.onHeightChanged(notification.extent * maxHeight);
+                }
+                return false;
+              },
+              child: DraggableScrollableSheet(
+                controller: _sheetController,
+                expand: false,
+                initialChildSize: minSize,
+                minChildSize: minSize,
+                maxChildSize: 1,
+                builder: (context, scrollController) => _buildSheet(
+                  context,
+                  scrollController,
+                  maxHeight: maxHeight,
+                  minSize: minSize,
                 ),
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 

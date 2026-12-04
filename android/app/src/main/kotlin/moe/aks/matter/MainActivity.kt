@@ -101,6 +101,12 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ClipboardBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        if (!flutterEngine.plugins.has(KeyboardInsetsPlugin::class.java)) {
+            flutterEngine.plugins.add(KeyboardInsetsPlugin())
+        }
+        if (!flutterEngine.plugins.has(ImageThumbnailPlugin::class.java)) {
+            flutterEngine.plugins.add(ImageThumbnailPlugin())
+        }
         routeBackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moe.aks.matter/route_back").also { channel ->
             if (Build.VERSION.SDK_INT >= 34) {
                 routeBack?.dispose()
