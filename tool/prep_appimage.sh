@@ -31,13 +31,8 @@ rm -rf $APPDIR_ROOT
 # Is this cursed? Yes.
 # Does it work? *awkward silence* I think?
 mkdir -p $APPDIR_ROOT/opt/matter
-mkdir -p $APPDIR_ROOT/usr/{bin,share/{applications,metainfo,icons/hicolor}}
+mkdir -p $APPDIR_ROOT/usr/{bin,share/{applications,metainfo}}
 cp linux/assets/matter.png $APPDIR_ROOT/moe.aks.matter.png
-#
-for size in 16 24 32 48 64 128 256 512 ; do
-    mkdir -p $APPDIR_ROOT/usr/share/icons/hicolor/${size}x${size}/apps
-    cp linux/assets/matter_${size}.png $APPDIR_ROOT/usr/share/icons/hicolor/${size}x${size}/apps/moe.aks.matter.png
-done
 # TODO: Figure out how to include the intermediate dependencies
 cp -a "$BUNDLE_DIR"/* $APPDIR_ROOT/opt/matter
 # build/ folder seems to have all .so files at 644.
