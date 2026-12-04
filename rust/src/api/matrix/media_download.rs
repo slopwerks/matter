@@ -34,8 +34,9 @@ pub(super) fn mxc_to_thumbnail_http(
 pub(super) async fn mxc_to_http_avatar(mxc_url: String) -> Option<String> {
     let client = get_client().await?;
     let media_url = mxc_to_thumbnail_http(&client, &mxc_url, 96, 96)?;
+    #[cfg(feature = "diagnostic-logging")]
     app_log(
-        "info",
+        "debug",
         "media",
         format!("Resolved avatar thumbnail for {}", mxc_url),
     );
@@ -49,8 +50,9 @@ pub(super) async fn mxc_to_http_thumbnail(
 ) -> Option<String> {
     let client = get_client().await?;
     let media_url = mxc_to_thumbnail_http(&client, &mxc_url, width, height)?;
+    #[cfg(feature = "diagnostic-logging")]
     app_log(
-        "info",
+        "debug",
         "media",
         format!(
             "Resolved media thumbnail for {} at {}x{}",
@@ -87,8 +89,9 @@ pub(super) async fn mxc_to_http_full(mxc_url: String) -> Option<String> {
         "{}/_matrix/client/v1/media/download/{}/{}",
         base, server_name, media_id
     );
+    #[cfg(feature = "diagnostic-logging")]
     app_log(
-        "info",
+        "debug",
         "media",
         format!("Resolved full media URL for {}", mxc_url),
     );
@@ -171,8 +174,9 @@ pub(super) async fn download_media_bytes(mxc_url: String) -> Option<Vec<u8>> {
     {
         Ok(Ok(response)) => {
             reacquire_media_client(&identity).await.ok()?;
+            #[cfg(feature = "diagnostic-logging")]
             app_log(
-                "info",
+                "debug",
                 "media",
                 format!(
                     "download_media_bytes: {} bytes for {}",
@@ -404,8 +408,9 @@ pub(super) async fn download_media_source_bytes(
         )
     })??;
     reacquire_media_client(&identity).await?;
+    #[cfg(feature = "diagnostic-logging")]
     app_log(
-        "info",
+        "debug",
         "media",
         format!("download_media_source_bytes: {} bytes", content.len()),
     );

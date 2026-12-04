@@ -1,5 +1,9 @@
 # matter
 
+## Code sitemap
+
+Start at [the code sitemap](INITDEEP.md) for module responsibilities, source entry points, common task routes, platform integrations and test navigation.
+
 ## Push notifications
 
 Push settings distinguish browser Web Push/VAPID from Android FCM. Matter provides no default gateway or Firebase project. Android users can import their own `google-services.json` in settings without rebuilding the APK; builders may also prefill public client configuration. See [push setup and testing](docs/fcm-push.md), including the current Rust WASM limitation for the complete Web client.

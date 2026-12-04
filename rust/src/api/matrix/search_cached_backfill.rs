@@ -17,10 +17,10 @@ pub(super) async fn index_search_events(
     // One remote/cache page becomes one Tantivy transaction. Splitting a page
     // into tiny batches forced a commit, reader reload, and merge wait for each
     // slice and dominated first-search latency.
-    let started = std::time::Instant::now();
+    let started = search_metrics::start();
     let mut index = client.search_index().lock().await;
     metrics.phase("index_lock_wait", started);
-    let parsing = std::time::Instant::now();
+    let parsing = search_metrics::start();
     let result = index
         .bulk_handle_timeline_event(
             events.into_iter(),
