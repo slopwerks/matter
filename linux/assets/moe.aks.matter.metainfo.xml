@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>moe.aks.matter</id>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Matter</name>
+  <summary>Chat on Matrix</summary>
+
+  <description>
+      <p>Matter is a cross-platform Matrix client built with Flutter and the Rust Matrix SDK, supporting end-to-end encrypted messaging, multi-account switching, spaces, stickers, and media attachments.</p>
+  </description>
+
+  <launchable type="desktop-id">moe.aks.matter.desktop</launchable>
+
+  <url type="homepage">https://github.com/slopwerks/matter</url>
+
+  <provides>
+    <binary>matter</binary>
+  </provides>
+
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+
+  <developer id="io.github.akatsukiro">
+    <name translate="no">Shiro</name>
+    <url>https://github.com/akatsukiro</url>
+  </developer>
+</component>
