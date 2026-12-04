@@ -67,6 +67,16 @@ ln -s usr/share/applications/moe.aks.matter.desktop "$APPDIR_ROOT/moe.aks.matter
 ln -s moe.aks.matter.png "$APPDIR_ROOT/.DirIcon"
 ln -s ../../opt/matter/matter "$APPDIR_ROOT/usr/bin/matter"
 
+# Recursively gather and copy in dependencies.
+# FIXME: VERY early stage implementation.
+python tool/lib_dependencies.py
+
+# Monkey-patch all .so files to RPATH the bundled dir.
+# *more awkward silence* ... It just got more cursed, yes.
+for sofile in "$APPDIR_ROOT"/opt/matter/lib/*.so* ; do
+    patchelf --add-rpath "\$ORIGIN" "$sofile"
+done
+
 # Only prompt for now
 echo "===AppDir ready==="
 echo "To build AppImage, run: \"/path/to/appimagetool.appimage $APPDIR_ROOT\""
