@@ -39,6 +39,8 @@ mkdir -p "$APPDIR_ROOT/opt/matter"
 mkdir -p "$APPDIR_ROOT/usr"/{bin,share/{applications,metainfo,icons/hicolor/512x512/apps}}
 cp linux/assets/matter.png "$APPDIR_ROOT/moe.aks.matter.png"
 cp linux/assets/matter.png "$APPDIR_ROOT/usr/share/icons/hicolor/512x512/apps/moe.aks.matter.png"
+
+# Generate size variants if ImageMagick is available
 icon_resize_tool=""
 if command -v magick >/dev/null 2>&1; then
   icon_resize_tool="magick"
@@ -52,11 +54,9 @@ if [[ -n "$icon_resize_tool" ]]; then
       "$APPDIR_ROOT/usr/share/icons/hicolor/${size}x${size}/apps/moe.aks.matter.png"
   done
 fi
+
 # TODO: Figure out how to include the intermediate dependencies
 cp -a "$BUNDLE_DIR"/. "$APPDIR_ROOT/opt/matter/"
-# build/ folder seems to have all .so files at 644.
-# Doesn't really break things, but causes a warning when running ldd.
-find "$APPDIR_ROOT/opt/matter/lib" -maxdepth 1 -type f -name '*.so*' -exec chmod 755 {} +
 cp linux/assets/moe.aks.matter.desktop "$APPDIR_ROOT/usr/share/applications/"
 # https://www.freedesktop.org/software/appstream/docs/chap-Metadata.html#spec-component-location
 # Both .metainfo.xml and .appdata.xml are acceptable, but appimagetool only supports the latter.
@@ -74,8 +74,12 @@ python tool/lib_dependencies.py
 # Monkey-patch all .so files to RPATH the bundled dir.
 # *more awkward silence* ... It just got more cursed, yes.
 for sofile in "$APPDIR_ROOT"/opt/matter/lib/*.so* ; do
-    patchelf --add-rpath "\$ORIGIN" "$sofile"
+    patchelf --set-rpath "\$ORIGIN" "$sofile"
 done
+
+# build/ folder seems to have all .so files at 644.
+# Doesn't really break things, but causes a warning when running ldd.
+find "$APPDIR_ROOT/opt/matter/lib" -maxdepth 1 -type f -name '*.so*' -exec chmod 755 {} +
 
 # Only prompt for now
 echo "===AppDir ready==="
