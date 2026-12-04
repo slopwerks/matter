@@ -322,7 +322,9 @@ class _AppRootState extends ConsumerState<_AppRoot>
                 ? false
                 : searchIndexKey.created,
           );
-          debugPrint('Restored session for ${session.userId}');
+          if (kDebugMode) {
+            debugPrint('Restored session for ${session.userId}');
+          }
 
           if (restoredActiveId == null || session.userId == activeId) {
             restoredActiveId = session.userId;

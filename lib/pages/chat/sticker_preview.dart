@@ -7,6 +7,7 @@ import '../../providers/chat_provider.dart';
 import '../../theme/neu_colors.dart';
 import '../../widgets/app_avatar.dart';
 import '../../widgets/image_pacing.dart';
+import '../../widgets/image_loading_indicator.dart';
 import 'sticker_catalog.dart';
 
 class StickerFlightPreview extends StatelessWidget {
@@ -143,6 +144,8 @@ class _RemoteStickerPreviewState extends ConsumerState<RemoteStickerPreview> {
   String? _sourceUrl;
   String? _resolvedUrl;
   Future<String?>? _resolvedFuture;
+  bool _usingThumbnail = false;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -154,7 +157,9 @@ class _RemoteStickerPreviewState extends ConsumerState<RemoteStickerPreview> {
   void didUpdateWidget(covariant RemoteStickerPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.sticker.thumbnailUrl != oldWidget.sticker.thumbnailUrl ||
-        widget.sticker.imageUrl != oldWidget.sticker.imageUrl) {
+        widget.sticker.imageUrl != oldWidget.sticker.imageUrl ||
+        widget.sticker.mimeType != oldWidget.sticker.mimeType ||
+        widget.cacheDimension != oldWidget.cacheDimension) {
       _resetResolution();
     }
   }
@@ -162,14 +167,34 @@ class _RemoteStickerPreviewState extends ConsumerState<RemoteStickerPreview> {
   void _resetResolution() {
     final sourceUrl = widget.sticker.thumbnailUrl ?? widget.sticker.imageUrl;
     _sourceUrl = sourceUrl;
+    _generation++;
+    // PNG/APNG, GIF and WebP can animate. A server thumbnail may flatten
+    // those, so only known static formats use the thumbnail endpoint.
+    _usingThumbnail =
+        widget.cacheDimension != null &&
+        const {'image/jpeg', 'image/bmp'}.contains(widget.sticker.mimeType);
     if (sourceUrl == null) {
       _resolvedUrl = null;
       _resolvedFuture = null;
       return;
     }
     if (!sourceUrl.startsWith('mxc://')) {
+      _usingThumbnail = false;
       _resolvedUrl = sourceUrl;
       _resolvedFuture = null;
+      return;
+    }
+    if (_usingThumbnail) {
+      final size = widget.cacheDimension!;
+      _resolvedUrl = cachedResolvedMxcUrl(
+        ref,
+        sourceUrl,
+        width: size,
+        height: size,
+      );
+      _resolvedFuture = _resolvedUrl == null
+          ? resolveMxcUrl(ref, sourceUrl, width: size, height: size)
+          : null;
       return;
     }
     final cachedOriginalUrl = _matrixDownloadUrl(
@@ -185,8 +210,25 @@ class _RemoteStickerPreviewState extends ConsumerState<RemoteStickerPreview> {
     _resolvedFuture = resolveMxcUrlFull(ref, sourceUrl);
   }
 
+  void _fallbackToOriginal(String sourceUrl, int generation) {
+    if (!mounted || generation != _generation || !_usingThumbnail) return;
+    setState(() {
+      _usingThumbnail = false;
+      _generation++;
+      _resolvedUrl = _matrixDownloadUrl(
+        cachedResolvedMxcUrl(ref, sourceUrl) ??
+            cachedOriginalMxcUrl(ref, sourceUrl),
+      );
+      _resolvedFuture = _resolvedUrl == null
+          ? resolveMxcUrlFull(ref, sourceUrl)
+          : null;
+    });
+  }
+
   Widget _buildImage(String sourceUrl, String resolvedUrl) {
     final cacheDimension = widget.cacheDimension;
+    final generation = _generation;
+    final thumbnail = _usingThumbnail;
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: AuthenticatedImageMessage(
@@ -195,10 +237,21 @@ class _RemoteStickerPreviewState extends ConsumerState<RemoteStickerPreview> {
         cacheWidth: cacheDimension,
         paintBudget: widget.paintBudget,
         decodeLimiter: widget.decodeLimiter,
+        onError: thumbnail
+            ? () => _fallbackToOriginal(sourceUrl, generation)
+            : null,
         onLoaded: sourceUrl.startsWith('mxc://')
             ? () {
-                if (_sourceUrl == sourceUrl) {
-                  rememberResolvedMxcUrl(ref, sourceUrl, resolvedUrl);
+                if (mounted &&
+                    _sourceUrl == sourceUrl &&
+                    generation == _generation) {
+                  rememberResolvedMxcUrl(
+                    ref,
+                    sourceUrl,
+                    resolvedUrl,
+                    width: thumbnail ? cacheDimension : null,
+                    height: thumbnail ? cacheDimension : null,
+                  );
                 }
               }
             : null,
@@ -219,6 +272,7 @@ class _RemoteStickerPreviewState extends ConsumerState<RemoteStickerPreview> {
     }
 
     return FutureBuilder<String?>(
+      key: ValueKey(_generation),
       future: _resolvedFuture,
       builder: (context, snapshot) {
         final resolvedUrl = snapshot.data;
@@ -227,11 +281,17 @@ class _RemoteStickerPreviewState extends ConsumerState<RemoteStickerPreview> {
             return Center(
               child: SizedBox.square(
                 dimension: 28,
-                child: CircularProgressIndicator(
+                child: ImageLoadingIndicator(
                   color: context.neu.accent,
                   strokeWidth: 2,
                 ),
               ),
+            );
+          }
+          if (_usingThumbnail) {
+            final generation = _generation;
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => _fallbackToOriginal(sourceUrl, generation),
             );
           }
           return _StickerFallback(label: widget.fallback);

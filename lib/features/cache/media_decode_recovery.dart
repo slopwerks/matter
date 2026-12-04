@@ -3,6 +3,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 import '../diagnostics/media_diagnostics.dart';
+import '../storage/image_thumbnail_cache.dart';
 
 // Shared by simultaneous consumers (e.g. a bubble and its viewer).
 final _recoveries = <(BaseCacheManager, String, int?, int?), Future<void>>{};
@@ -36,7 +37,13 @@ Future<void> _recover(
   final resizedKey =
       'resized${width == null ? '' : '_w$width'}'
       '${height == null ? '' : '_h$height'}_$key';
-  final keys = [if (width != null || height != null) resizedKey, key];
+  final keys = [
+    if (width != null || height != null) ...[
+      imageThumbnailCacheKey(key, width, height),
+      resizedKey,
+    ],
+    key,
+  ];
   for (final entry in keys) {
     final info = await manager.getFileFromCache(entry);
     final cacheBytes = info == null ? null : await info.file.length();

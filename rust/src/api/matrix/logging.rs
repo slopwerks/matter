@@ -97,6 +97,9 @@ pub(super) fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 pub(super) fn app_log(level: &str, tag: &str, message: String) {
+    if matches!(level, "debug" | "trace") && !cfg!(feature = "diagnostic-logging") {
+        return;
+    }
     let ts = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -112,6 +115,7 @@ pub(super) fn app_log(level: &str, tag: &str, message: String) {
         "error" => log::error!("[{}] {}", tag, entry.message),
         "warn" => log::warn!("[{}] {}", tag, entry.message),
         "debug" => log::debug!("[{}] {}", tag, entry.message),
+        "trace" => log::trace!("[{}] {}", tag, entry.message),
         _ => log::info!("[{}] {}", tag, entry.message),
     }
     // Push to broadcast (live listeners)
@@ -198,10 +202,39 @@ pub(super) fn clear_app_logs() {
 
 pub(super) fn log_app_message(level: String, tag: String, message: String) {
     let level = match level.as_str() {
-        "error" | "warn" | "debug" => level,
+        "error" | "warn" | "debug" | "trace" => level,
         _ => "info".to_string(),
     };
     app_log(&level, &tag, message);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verbose_logs_require_explicit_opt_in() {
+        let tag = "test_verbose_logs_opt_in";
+        for level in ["debug", "trace", "info", "warn", "error"] {
+            log_app_message(level.to_string(), tag.to_string(), level.to_string());
+        }
+        let entries = get_recent_logs()
+            .into_iter()
+            .filter(|entry| entry.tag == tag)
+            .collect::<Vec<_>>();
+        let expected = if cfg!(feature = "diagnostic-logging") {
+            vec!["debug", "trace", "info", "warn", "error"]
+        } else {
+            vec!["info", "warn", "error"]
+        };
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.level.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
 }
 
 pub(super) async fn read_log_files() -> Vec<LogFileContent> {

@@ -645,6 +645,32 @@ class _MaterialShellProfile extends InheritedWidget {
       expandedRail != oldWidget.expandedRail;
 }
 
+/// Update pane metrics without recreating navigation on every IME tick.
+class _ConversationPaneMediaQuery extends StatelessWidget {
+  const _ConversationPaneMediaQuery({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) =>
+        _ConversationPaneMetrics(size: constraints.biggest, child: child),
+  );
+}
+
+class _ConversationPaneMetrics extends StatelessWidget {
+  const _ConversationPaneMetrics({required this.size, required this.child});
+
+  final Size size;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(size: size),
+    child: child,
+  );
+}
+
 /// Keep list and detail at stable positions in the tree when panes collapse.
 /// The detail's MediaQuery describes its own viewport, as media and composer
 /// decisions must never use the complete window's width.
@@ -745,136 +771,122 @@ class _MaterialConversationLayoutState extends State<MaterialConversationLayout>
                   offstage: !android && !window.hasSplit && !selected,
                   child: ExcludeFocus(
                     excluding: modal,
-                    child: LayoutBuilder(
-                      builder: (context, pane) => MediaQuery(
-                        data: MediaQuery.of(
-                          context,
-                        ).copyWith(size: Size(pane.maxWidth, pane.maxHeight)),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (android)
-                              SelectedChatNavigator(
-                                navigatorKey: widget.chatNavigatorKey,
-                                roomId: widget.roomId,
-                                nativeBackgroundToken:
-                                    widget.nativeBackgroundToken,
-                                active: widget.active && !widget.routesOpen,
-                                canPop: !window.hasSplit && !modal,
-                                split: window.hasSplit,
-                                list: Align(
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: SizedBox(
-                                    width: listWidth,
-                                    child: ExcludeFocus(
-                                      excluding: modal,
-                                      child: widget.list,
-                                    ),
-                                  ),
-                                ),
-                                detail: Padding(
-                                  padding: EdgeInsetsDirectional.only(
-                                    start: detailStart,
-                                  ),
+                    child: _ConversationPaneMediaQuery(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (android)
+                            SelectedChatNavigator(
+                              navigatorKey: widget.chatNavigatorKey,
+                              roomId: widget.roomId,
+                              nativeBackgroundToken:
+                                  widget.nativeBackgroundToken,
+                              active: widget.active && !widget.routesOpen,
+                              canPop: !window.hasSplit && !modal,
+                              split: window.hasSplit,
+                              list: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: SizedBox(
+                                  width: listWidth,
                                   child: ExcludeFocus(
                                     excluding: modal,
-                                    child: LayoutBuilder(
-                                      builder: (context, pane) => MediaQuery(
-                                        data: MediaQuery.of(context)
-                                            .copyWith(size: pane.biggest),
-                                        child: PrimaryCapsuleEditor(
-                                          child: widget.detail,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                onChatPopped: widget.onChatPopped ?? () {},
-                              )
-                            else
-                              Offstage(
-                                offstage: widget.routesOpen,
-                                child: TweenAnimationBuilder<double>(
-                                  key: ValueKey(widget.roomId),
-                                  tween: Tween(begin: 0, end: 1),
-                                  duration:
-                                      context.tokens.motion.effectsDuration,
-                                  curve: Curves.easeOut,
-                                  child: PrimaryCapsuleEditor(
-                                    child: widget.detail,
-                                  ),
-                                  builder: (context, opacity, child) => Opacity(
-                                    opacity:
-                                        window.hasSplit &&
-                                            widget.roomId != null &&
-                                            !MediaQuery.disableAnimationsOf(
-                                              context,
-                                            )
-                                        ? opacity
-                                        : 1,
-                                    child: child,
+                                    child: widget.list,
                                   ),
                                 ),
                               ),
-                            Offstage(
-                              offstage: !widget.routesOpen,
-                              child: Padding(
+                              detail: Padding(
                                 padding: EdgeInsetsDirectional.only(
-                                  start: android ? detailStart : 0,
+                                  start: detailStart,
                                 ),
-                                child:
-                                    NotificationListener<
-                                      NavigationNotification
-                                    >(
-                                      onNotification: (_) => true,
-                                      child: PopScope<Object?>(
-                                        canPop:
-                                            !widget.active ||
-                                            !widget.routesOpen,
-                                        onPopInvokedWithResult:
-                                            (didPop, result) {
-                                              if (!didPop &&
-                                                  widget.active &&
-                                                  widget.routesOpen) {
-                                                widget.navigator.currentState
-                                                    ?.maybePop(result);
-                                              }
-                                            },
-                                        child: Theme(
-                                          data: window.hasSplit
-                                              ? Theme.of(context).copyWith(
-                                                  pageTransitionsTheme:
-                                                      PaneFadeTransitions.theme,
-                                                )
-                                              : Theme.of(context),
-                                          child: ChatRouteScope(
-                                            observer: _chatObserver,
-                                            active:
-                                                widget.active &&
-                                                widget.routesOpen,
-                                            ancestors: ChatRouteScope.routesOf(
-                                              context,
-                                            ),
-                                            child: Navigator(
-                                              key: widget.navigator,
-                                              observers: [
-                                                _observer,
-                                                _chatObserver,
-                                              ],
-                                              onGenerateRoute: (_) =>
-                                                  MaterialPageRoute<void>(
-                                                    builder: (_) =>
-                                                        const SizedBox.shrink(),
-                                                  ),
-                                            ),
+                                child: ExcludeFocus(
+                                  excluding: modal,
+                                  child: _ConversationPaneMediaQuery(
+                                    child: PrimaryCapsuleEditor(
+                                      child: widget.detail,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              onChatPopped: widget.onChatPopped ?? () {},
+                            )
+                          else
+                            Offstage(
+                              offstage: widget.routesOpen,
+                              child: TweenAnimationBuilder<double>(
+                                key: ValueKey(widget.roomId),
+                                tween: Tween(begin: 0, end: 1),
+                                duration: context.tokens.motion.effectsDuration,
+                                curve: Curves.easeOut,
+                                child: PrimaryCapsuleEditor(
+                                  child: widget.detail,
+                                ),
+                                builder: (context, opacity, child) => Opacity(
+                                  opacity:
+                                      window.hasSplit &&
+                                          widget.roomId != null &&
+                                          !MediaQuery.disableAnimationsOf(
+                                            context,
+                                          )
+                                      ? opacity
+                                      : 1,
+                                  child: child,
+                                ),
+                              ),
+                            ),
+                          Offstage(
+                            offstage: !widget.routesOpen,
+                            child: Padding(
+                              padding: EdgeInsetsDirectional.only(
+                                start: android ? detailStart : 0,
+                              ),
+                              child:
+                                  NotificationListener<NavigationNotification>(
+                                    onNotification: (_) => true,
+                                    child: PopScope<Object?>(
+                                      canPop:
+                                          !widget.active || !widget.routesOpen,
+                                      onPopInvokedWithResult: (didPop, result) {
+                                        if (!didPop &&
+                                            widget.active &&
+                                            widget.routesOpen) {
+                                          widget.navigator.currentState
+                                              ?.maybePop(result);
+                                        }
+                                      },
+                                      child: Theme(
+                                        data: window.hasSplit
+                                            ? Theme.of(context).copyWith(
+                                                pageTransitionsTheme:
+                                                    PaneFadeTransitions.theme,
+                                              )
+                                            : Theme.of(context),
+                                        child: ChatRouteScope(
+                                          observer: _chatObserver,
+                                          active:
+                                              widget.active &&
+                                              widget.routesOpen,
+                                          ancestors: ChatRouteScope.routesOf(
+                                            context,
+                                          ),
+                                          child: Navigator(
+                                            key: widget.navigator,
+                                            observers: [
+                                              _observer,
+                                              _chatObserver,
+                                            ],
+                                            onGenerateRoute: (_) =>
+                                                MaterialPageRoute<void>(
+                                                  builder: (_) =>
+                                                      const SizedBox.shrink(),
+                                                ),
                                           ),
                                         ),
                                       ),
                                     ),
-                              ),
+                                  ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

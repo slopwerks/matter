@@ -17,6 +17,7 @@ import '../../theme/material_theme.dart';
 import '../../widgets/image_pacing.dart';
 import 'sticker_catalog.dart';
 import 'sticker_preview.dart';
+import 'sticker_row_list.dart';
 import 'desktop_picker_preview.dart';
 
 class StickerPackPanel extends ConsumerStatefulWidget {
@@ -69,6 +70,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
   List<_StickerRow> _rows = const [];
   final List<double> _packOffsets = [];
   double _rowsExtent = 0;
+  List<double> _rowOffsets = const [0];
   double _rowsCellSize = 0;
   Object? _rowsTypography;
   List<StickerPack>? _rowsPacks;
@@ -147,6 +149,7 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
     _rowsTypography = typography;
     final rows = <_StickerRow>[];
     final packOffsets = <double>[];
+    final rowOffsets = <double>[0];
     var offset = 8.0; // SliverPadding above the first pack.
     final painter = TextPainter(
       textDirection: direction,
@@ -161,16 +164,19 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
       packOffsets.add(offset);
       rows.add(_PackHeaderRow(packIndex, headerExtent));
       offset += headerExtent;
+      rowOffsets.add(offset - 8);
       final count = packs[packIndex].stickers.length;
       for (var start = 0; start < count; start += columns) {
         final end = math.min(start + columns, count);
         final last = end == count;
         rows.add(_PackStickerRow(packIndex, start, end, last: last));
         offset += cellSize + (last ? 8 : 4);
+        rowOffsets.add(offset - 8);
       }
     }
     painter.dispose();
     _rows = rows;
+    _rowOffsets = rowOffsets;
     _packOffsets
       ..clear()
       ..addAll(packOffsets);
@@ -574,7 +580,8 @@ class _StickerPackPanelState extends ConsumerState<StickerPackPanel> {
                     physics: const BouncingScrollPhysics(),
                     slivers: [
                       const SliverPadding(padding: EdgeInsets.only(top: 8)),
-                      SliverVariedExtentList(
+                      StickerRowList(
+                        offsets: _rowOffsets,
                         delegate: _StickerRowsDelegate(
                           childCount: rows.length,
                           totalExtent: _rowsExtent,
