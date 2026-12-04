@@ -46,7 +46,7 @@ On native platforms, ordinary HTTP audio is downloaded to an account-scoped spoo
 
 `tool/prep_appimage.sh` can construct a mostly standard-compliant AppDir from a finished `flutter build linux --release` run, which you can then run `appimagetool` against.
 
-However, dependency handling is still fragile. All `.so` files generated within the bundle will be carried over, but *their* dependencies will be `ld.so` searched from the host system. [Flutter documentation](https://docs.flutter.dev/platform-integration/linux/building#prepare-linux-apps-for-distribution) has some tips, and some extra libraries like `{,ayatana-}appindicator` may be required depending on the environment in which the original bundle is built.
+However, dependency handling is still fragile. All `.so` files generated within the bundle and their dependencies are currently bundled, with some exceptions cited from [the FastForge project](https://github.com/fastforgedev/fastforge/blob/main/crates/app_packager/src/linux/appimage.rs), and `libc.so`, which is practically impossible to bundle without breaking across glibc versions and will be `ld.so` searched from the host system. Therefore, it is recommended to run the Flutter build against a older version of glibc, to maximize compatibility.
 
 ### macOS/iOS specific notes
 
