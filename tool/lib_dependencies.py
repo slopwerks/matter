@@ -9,7 +9,7 @@ Converts `ldd` output into a list of .so paths to be bundled, and copy the files
 Loosely adapted from https://github.com/fastforgedev/fastforge/blob/main/crates/app_packager/src/linux/appimage.rs
 '''
 
-SKIP_LIBS = ['libapp.so', 'libflutter_linux_gtk.so', 'libgtk-3.so.0']
+SKIP_LIBS = ['libapp.so', 'libflutter_linux_gtk.so', 'libgtk-3.so.0', 'libc.so.6']
 
 # Set default here as well in case script is invoked standalone
 project_dir = Path(sys.path[0]).parent
