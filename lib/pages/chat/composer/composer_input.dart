@@ -551,7 +551,9 @@ class MessageInputState extends ConsumerState<MessageInput> {
     final text = _controller.text;
     final replyState = ref.read(replyingToProvider(_draftKey).notifier);
     final replyTo = replyState.value;
-    final draftState = ref.read(messageDraftProvider(_draftKey).notifier);
+    final draftState = captureComposerState(
+      ref.read(messageDraftProvider(_draftKey).notifier),
+    );
     final replyTextFirst = replyTo != null && text.trim().isNotEmpty;
     _sendingPendingImages = true;
     try {

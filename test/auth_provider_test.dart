@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:matter/providers/auth_provider.dart';
 import 'package:matter/features/markdown/markdown_source_store.dart';
 import 'package:matter/providers/authenticated_media_cache.dart';
+import 'package:matter/providers/composer_draft_store.dart';
 import 'package:matter/providers/session_credential_store.dart';
 import 'package:matter/src/rust/api/matrix.dart' as rust;
 import 'package:matter/src/rust/frb_generated.dart';
@@ -114,6 +115,14 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
+    await composerDraftStore.clearAll();
+    for (final userId in [
+      '@alice:example.org',
+      '@bob:example.org',
+      '@bob:matrix.org',
+    ]) {
+      composerDraftStore.resumeUser(userId);
+    }
     if (await supportDirectory.exists()) {
       await supportDirectory.delete(recursive: true);
     }
@@ -140,6 +149,14 @@ void main() {
   });
 
   tearDown(() async {
+    await composerDraftStore.clearAll();
+    for (final userId in [
+      '@alice:example.org',
+      '@bob:example.org',
+      '@bob:matrix.org',
+    ]) {
+      composerDraftStore.resumeUser(userId);
+    }
     debugDefaultTargetPlatformOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProviderChannel, null);
@@ -818,6 +835,31 @@ void main() {
       expect(prefs.getString('active_user_id'), '@bob:matrix.org');
     });
 
+    test('removeSession clears only that account persisted drafts', () async {
+      const roomId = '!draft:example.org';
+      for (final userId in ['@alice:example.org', '@bob:example.org']) {
+        await addSession(
+          homeserver: 'https://example.org',
+          accessToken: 'token',
+          userId: userId,
+          deviceId: 'DEVICE',
+          displayName: userId,
+        );
+        composerDraftStore.write(userId, roomId, 'text', userId);
+      }
+      await composerDraftStore.flush();
+
+      await removeSession('@alice:example.org');
+
+      final restored = ComposerDraftStore();
+      await restored.initialize();
+      expect(restored.read('@alice:example.org', roomId, 'text'), isNull);
+      expect(
+        restored.read('@bob:example.org', roomId, 'text'),
+        '@bob:example.org',
+      );
+    });
+
     test('removeSession clears that account markdown source cache', () async {
       const store = MarkdownSourceStore();
       await addSession(
@@ -988,6 +1030,13 @@ void main() {
         deviceId: 'DEVICE_A',
         displayName: 'Alice',
       );
+      composerDraftStore.write(
+        '@alice:example.org',
+        '!room:example.org',
+        'text',
+        'unsent text',
+      );
+      await composerDraftStore.flush();
       await store.save(
         userId: '@alice:example.org',
         roomId: '!room:example.org',

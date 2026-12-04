@@ -14,6 +14,7 @@ import '../features/push/push_room_directory.dart';
 import '../features/push/push_settings.dart';
 import '../src/rust/api/matrix.dart' as rust;
 import 'authenticated_media_cache.dart';
+import 'composer_draft_store.dart';
 import 'ignored_users_persistence.dart';
 import 'message_cache_persistence.dart';
 import 'mutable_state.dart';
@@ -237,6 +238,7 @@ Future<void> addSession({
   }
 
   await unmarkSessionRemoved(userId);
+  composerDraftStore.resumeUser(userId);
 
   // Save
   final metadataSaved = await prefs.setString(
@@ -733,6 +735,7 @@ Future<String> loadDisplayName(String userId) async {
 
 /// Remove a session for a specific user_id.
 Future<void> removeSession(String userId) async {
+  await composerDraftStore.clearForUser(userId);
   final prefs = await SharedPreferences.getInstance();
   // Every caller persists the removed marker before invoking this (the
   // settings flow marks first, and the startup retry only runs for
@@ -934,6 +937,7 @@ Future<void> completePendingSessionRemovals({required String dataDir}) async {
 
 /// Clear all persisted sessions.
 Future<void> clearAllSessions() async {
+  await composerDraftStore.clearAll();
   final prefs = await SharedPreferences.getInstance();
   final sessions = await loadAllSessions();
   for (final session in sessions) {
