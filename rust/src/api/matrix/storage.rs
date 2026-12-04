@@ -151,6 +151,7 @@ fn media_message(event: &TimelineEvent) -> Option<ChatMessage> {
     }
     let id = event.event_id()?.as_str();
     let raw = event.raw().deserialize().ok()?;
+    let mut thumbnail_source_json = None;
     let (kind, source, filename, mime) = match raw {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(message)) => {
             let original = message.as_original()?;
@@ -161,12 +162,15 @@ fn media_message(event: &TimelineEvent) -> Option<ChatMessage> {
                     Some(value.filename().to_owned()),
                     value.info.as_deref().and_then(|info| info.mimetype.clone()),
                 ),
-                RoomMessageType::Video(value) => (
-                    MessageType::Video,
-                    serde_json::to_string(&value.source).ok()?,
-                    Some(value.filename().to_owned()),
-                    value.info.as_deref().and_then(|info| info.mimetype.clone()),
-                ),
+                RoomMessageType::Video(value) => {
+                    thumbnail_source_json = sdk_timeline::video_thumbnail_source(value);
+                    (
+                        MessageType::Video,
+                        serde_json::to_string(&value.source).ok()?,
+                        Some(value.filename().to_owned()),
+                        value.info.as_deref().and_then(|info| info.mimetype.clone()),
+                    )
+                }
                 RoomMessageType::Audio(value) => (
                     MessageType::File,
                     serde_json::to_string(&value.source).ok()?,
@@ -218,6 +222,7 @@ fn media_message(event: &TimelineEvent) -> Option<ChatMessage> {
         .or_else(|| decoded.get("url").and_then(|value| value.as_str()))
         .map(str::to_owned);
     message.media_source_json = Some(source);
+    message.thumbnail_source_json = thumbnail_source_json;
     message.filename = filename;
     message.mime_type = mime;
     Some(message)

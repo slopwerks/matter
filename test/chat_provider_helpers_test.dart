@@ -8,6 +8,7 @@ rust.ChatMessage _message({
   String? content,
   rust.MessageType msgType = rust.MessageType.text,
   String? imageUrl,
+  String? thumbnailSourceJson,
   List<String> mentionedUserIds = const [],
   List<String> editHistory = const [],
   List<rust.Reaction> reactions = const [],
@@ -24,6 +25,7 @@ rust.ChatMessage _message({
   isMe: false,
   msgType: msgType,
   imageUrl: imageUrl,
+  thumbnailSourceJson: thumbnailSourceJson,
   poll: poll,
   isEdited: false,
   editHistory: editHistory,
@@ -33,6 +35,20 @@ rust.ChatMessage _message({
 );
 
 void main() {
+  test('a newly supplied video cover changes message content', () {
+    final old = _message(
+      id: 'video',
+      timestamp: '1',
+      msgType: rust.MessageType.video,
+    );
+    final next = _message(
+      id: 'video',
+      timestamp: '1',
+      msgType: rust.MessageType.video,
+      thumbnailSourceJson: '"mxc://example.org/cover"',
+    );
+    expect(chatMessageContentEquals(old, next), isFalse);
+  });
   group('local outgoing id helpers', () {
     test('detect local outgoing prefixes', () {
       expect(isLocalOutgoingMessage('${localOutgoingPendingPrefix}a'), isTrue);

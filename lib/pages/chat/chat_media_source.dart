@@ -78,7 +78,9 @@ Future<PreparedMediaSource> prepareChatMediaSource({
         mediaSourceJson,
         filename,
         expectedUserId: account.id,
-        preparation: preparation,
+        // A verified cache fill can serve multiple independent consumers.
+        // Each owner is cancelled by guard(), not by cancelling shared I/O.
+        preparation: MediaPreparation(),
       ),
     );
   }
@@ -109,7 +111,7 @@ Future<PreparedMediaSource> prepareChatMediaSource({
         Uri.parse(resolvedUrl),
         filename,
         httpHeaders: headers,
-        preparation: preparation,
+        preparation: accountKey == null ? preparation : MediaPreparation(),
       ),
     );
   }

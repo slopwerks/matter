@@ -6,12 +6,61 @@ import 'package:matter/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matter/pages/chat/video_message_bubble.dart';
+import 'package:matter/pages/chat/video_thumbnail.dart';
+import 'package:matter/providers/auth_provider.dart';
+import 'package:matter/providers/mutable_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/neu_test_theme.dart';
 import 'support/video_cover_api.dart';
 
 void main() {
+  testWidgets('cover retries when the session becomes ready', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = VideoCoverApi()
+      ..downloadError = StateError('session not ready');
+    RustLib.initMock(api: api);
+    addTearDown(RustLib.dispose);
+    const channel = MethodChannel('dev.fluttercommunity.plus/connectivity');
+    const events = MethodChannel(
+      'dev.fluttercommunity.plus/connectivity_status',
+    );
+    for (final c in [channel, events]) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        c,
+        (_) async => c == channel ? ['wifi'] : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          c,
+          null,
+        ),
+      );
+    }
+    final container = ProviderContainer(
+      overrides: [sessionReadyProvider.overrideWith(() => MutableState(false))],
+    );
+    addTearDown(container.dispose);
+    final cover = jsonEncode({
+      'file': {'url': 'mxc://example.org/ready-cover'},
+    });
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: neuTestTheme(),
+          home: VideoThumbnail(sourceJson: cover),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    api.downloadError = null;
+    container.read(sessionReadyProvider.notifier).value = true;
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('cover bytes reach a decoded image without downloading video', (
     tester,
   ) async {

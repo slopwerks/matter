@@ -6,6 +6,7 @@ import 'package:matter/src/rust/frb_generated.dart';
 
 class VideoCoverApi implements RustLibApi {
   final covers = <String>[];
+  Object? downloadError;
   Completer<void>? wait;
   Completer<void>? started;
   final png = Uint8List.fromList(
@@ -18,8 +19,10 @@ class VideoCoverApi implements RustLibApi {
   Future<Uint8List> crateApiMatrixDownloadMediaSourceBytes({
     required String mediaSourceJson,
     int? maxSizeBytes,
+    String? expectedUserId,
   }) async {
     covers.add(mediaSourceJson);
+    if (downloadError case final error?) throw error;
     if (started?.isCompleted == false) started!.complete();
     await wait?.future;
     return png;

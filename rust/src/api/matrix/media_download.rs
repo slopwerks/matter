@@ -335,12 +335,16 @@ pub(super) fn decrypt_media_bytes(
 pub(super) async fn download_media_source_bytes(
     media_source_json: String,
     max_size_bytes: i32,
+    expected_user_id: Option<String>,
 ) -> Result<Vec<u8>, String> {
     use futures_util::StreamExt;
 
     let client = get_client()
         .await
         .ok_or_else(|| api_err("media", "No client created.".to_string()))?;
+    if let Some(expected_user_id) = expected_user_id.as_deref() {
+        ensure_account_matches(&client, expected_user_id)?;
+    }
     let source: matrix_sdk::ruma::events::room::MediaSource =
         serde_json::from_str(&media_source_json)
             .map_err(|e| api_err("media", format!("Invalid media source: {e}")))?;

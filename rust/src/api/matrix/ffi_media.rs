@@ -44,8 +44,14 @@ macro_rules! declare_media_api {
         pub async fn download_media_source_bytes(
             media_source_json: String,
             max_size_bytes: i32,
+            expected_user_id: Option<String>,
         ) -> Result<Vec<u8>, String> {
-            media_download::download_media_source_bytes(media_source_json, max_size_bytes).await
+            media_download::download_media_source_bytes(
+                media_source_json,
+                max_size_bytes,
+                expected_user_id,
+            )
+            .await
         }
 
         /// Get the current access token for authenticated media requests.

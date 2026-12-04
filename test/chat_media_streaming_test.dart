@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matter/pages/chat/chat_media_source.dart';
 import 'package:matter/pages/chat/media_preparation.dart';
+import 'package:matter/pages/chat/prepared_media_source.dart';
 import 'package:matter/providers/auth_provider.dart';
 import 'package:matter/providers/mutable_state.dart';
 import 'package:matter/src/rust/frb_generated.dart';
@@ -90,6 +91,38 @@ void main() {
       },
     );
   }
+
+  testWidgets('one cancelled video consumer does not cancel a shared fill', (
+    tester,
+  ) async {
+    final ref = await mount(tester);
+    await tester.runAsync(() async {
+      final firstOwner = MediaPreparation();
+      Future<PreparedMediaSource> start(MediaPreparation preparation) =>
+          prepareChatMediaSource(
+            ref: ref,
+            url: null,
+            mediaSourceJson:
+                '{"file":{"url":"mxc://example.org/shared-video","key":{}}}',
+            filename: 'clip.mp4',
+            preparation: preparation,
+            preferStreaming: true,
+          );
+      final first = start(firstOwner);
+      final failed = expectLater(first, throwsStateError);
+      await api.waitForRequests(1);
+      final second = start(MediaPreparation());
+      firstOwner.cancel();
+      expect(api.requests.single.transfer.cancelled, isFalse);
+      await api.requests.single.succeed();
+      final source = await second;
+      await failed;
+      expect(api.requests, hasLength(1));
+      expect(await File(source.media.uri).readAsBytes(), [1, 2, 3]);
+      await source.cleanup();
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'encrypted video waits for a verified local file even with streaming requested',

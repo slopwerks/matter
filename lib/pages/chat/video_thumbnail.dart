@@ -28,6 +28,8 @@ class VideoThumbnail extends ConsumerStatefulWidget {
 
 class _VideoThumbnailState extends ConsumerState<VideoThumbnail> {
   late final ImageMessageLoader _loader;
+  final _resolving = <Future<void>>{};
+  int _sessionGeneration = 0;
 
   @override
   void initState() {
@@ -40,9 +42,12 @@ class _VideoThumbnailState extends ConsumerState<VideoThumbnail> {
     );
     ref.listenManual(storageAutoDownloadPolicyProvider, (_, _) => _resolve());
     ref.listenManual(sessionReadyProvider, (previous, next) {
+      final generation = ++_sessionGeneration;
       if (previous == true && !next) {
         _loader.reset();
         _changed();
+      } else if (next && previous != true) {
+        unawaited(_resumeSession(generation));
       }
     });
     _resolve();
@@ -55,6 +60,12 @@ class _VideoThumbnailState extends ConsumerState<VideoThumbnail> {
         oldWidget.roomId != widget.roomId) {
       _reset();
     }
+  }
+
+  Future<void> _resumeSession(int generation) async {
+    // An old account-bound fill may still be settling. Do not rejoin it.
+    await Future.wait(_resolving.toList());
+    if (mounted && generation == _sessionGeneration) _reset();
   }
 
   void _changed() {
@@ -81,21 +92,21 @@ class _VideoThumbnailState extends ConsumerState<VideoThumbnail> {
         : source is Map && source['url'] is String
         ? source['url'] as String
         : null;
-    unawaited(
-      _loader.resolve(
-        source: ImageBubbleSource(
-          imageUrl: url,
-          mediaSourceJson: json,
-          fileSize: null,
-          filename: 'video-cover.jpg',
-          roomId: widget.roomId,
-          hasPreview: false,
-          isSticker: false,
-          boundedPreview: true,
-          spoilerHidden: false,
-        ),
+    final resolving = _loader.resolve(
+      source: ImageBubbleSource(
+        imageUrl: url,
+        mediaSourceJson: json,
+        fileSize: null,
+        filename: 'video-cover.jpg',
+        roomId: widget.roomId,
+        hasPreview: false,
+        isSticker: false,
+        boundedPreview: true,
+        spoilerHidden: false,
       ),
     );
+    _resolving.add(resolving);
+    unawaited(resolving.whenComplete(() => _resolving.remove(resolving)));
   }
 
   @override

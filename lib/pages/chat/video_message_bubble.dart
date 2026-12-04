@@ -59,11 +59,13 @@ class VideoMessageBubble extends ConsumerStatefulWidget {
 class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
   MediaPlayback? _controller;
   VideoController? _videoController;
+  bool _openingPreview = false;
   PreparedMediaSource? _preparedSource;
   Object? _error;
   bool _preparing = false;
   bool _openWhenReady = false;
   int _initializationId = 0;
+  Future<void>? _initializing;
   double _previewVolume = 1.0;
   MediaPreparation? _preparation;
   Route<void>? _previewRoute;
@@ -76,7 +78,11 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
       (previous, next) => _accountChanged(),
     );
     ref.listenManual(sessionReadyProvider, (previous, next) {
-      if (previous == true && !next) _accountChanged();
+      if (previous == true && !next) {
+        _accountChanged();
+      } else if (next && previous != true) {
+        unawaited(_resumeSession());
+      }
     });
     unawaited(_prepareMissingCover());
   }
@@ -124,6 +130,14 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     }
   }
 
+  Future<void> _resumeSession() async {
+    final generation = _initializationId;
+    await _initializing;
+    if (mounted && generation == _initializationId) {
+      await _prepareMissingCover();
+    }
+  }
+
   Future<void> _prepareMissingCover() async {
     if (widget.thumbnailSourceJson != null) return;
     final generation = _initializationId;
@@ -134,11 +148,15 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     await _initialize(openPreview: false);
   }
 
-  Future<void> _initialize({bool openPreview = true}) async {
+  Future<void> _initialize({bool openPreview = true}) {
     if (_preparing) {
       if (openPreview) setState(() => _openWhenReady = true);
-      return;
+      return _initializing ?? Future<void>.value();
     }
+    return _initializing = _initializeVideo(openPreview: openPreview);
+  }
+
+  Future<void> _initializeVideo({bool openPreview = true}) async {
     setState(() {
       _preparing = true;
       _openWhenReady = openPreview;
@@ -417,51 +435,65 @@ class _VideoMessageBubbleState extends ConsumerState<VideoMessageBubble> {
     BuildContext context,
     MediaPlayback controller,
   ) async {
-    if (_previewRoute != null || !identical(_controller, controller)) return;
-    await controller.setVolume(_previewVolume);
-    if (!mounted || !identical(_controller, controller)) return;
-    await controller.play();
-    if (!context.mounted || !identical(_controller, controller)) return;
-    final videoController = _videoController!;
-    final route = _previewRoute = PageRouteBuilder<void>(
-      opaque: false,
-      transitionDuration: const Duration(milliseconds: 320),
-      reverseTransitionDuration: const Duration(milliseconds: 280),
-      pageBuilder: (context, animation, secondaryAnimation) => AnimatedBuilder(
-        animation: animation,
-        builder: (context, child) => Material(
-          type: MaterialType.transparency,
-          child: ColoredBox(
-            color: Colors.black.withValues(
-              alpha: Curves.easeOut.transform(animation.value),
-            ),
-            child: VideoControls(
-              playback: controller,
-              onClose: () => Navigator.of(context).pop(),
-              videoBuilder: (context, fit) => Hero(
-                tag: widget.heroTag,
-                createRectTween: (begin, end) =>
-                    RectTween(begin: begin, end: end),
-                child: _VideoHeroSurface(
-                  videoController: videoController,
-                  fit: fit,
-                  borderRadius: BorderRadius.zero,
-                  showPlayButton: false,
+    if (_openingPreview ||
+        _previewRoute != null ||
+        !identical(_controller, controller)) {
+      return;
+    }
+    _openingPreview = true;
+    try {
+      await controller.setVolume(_previewVolume);
+      if (!mounted || !identical(_controller, controller)) return;
+      await controller.play();
+      if (!context.mounted || !identical(_controller, controller)) return;
+      final videoController = _videoController!;
+      final route = _previewRoute = PageRouteBuilder<void>(
+        opaque: false,
+        transitionDuration: const Duration(milliseconds: 320),
+        reverseTransitionDuration: const Duration(milliseconds: 280),
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            AnimatedBuilder(
+              animation: animation,
+              builder: (context, child) => Material(
+                type: MaterialType.transparency,
+                child: ColoredBox(
+                  color: Colors.black.withValues(
+                    alpha: Curves.easeOut.transform(animation.value),
+                  ),
+                  child: VideoControls(
+                    playback: controller,
+                    onClose: () => Navigator.of(context).pop(),
+                    videoBuilder: (context, fit) => Hero(
+                      tag: widget.heroTag,
+                      createRectTween: (begin, end) =>
+                          RectTween(begin: begin, end: end),
+                      child: _VideoHeroSurface(
+                        videoController: videoController,
+                        fit: fit,
+                        borderRadius: BorderRadius.zero,
+                        showPlayButton: false,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
-      ),
-    );
-    await Navigator.of(context, rootNavigator: true).push(route);
-    if (identical(_previewRoute, route)) _previewRoute = null;
-    final previewVolume = controller.volume;
-    if (mounted && identical(_controller, controller)) {
-      _previewVolume = previewVolume;
-      await controller.pause();
-      if (!mounted || !identical(_controller, controller)) return;
-      await controller.setVolume(0);
+      );
+      await Navigator.of(context, rootNavigator: true).push(route);
+      if (identical(_previewRoute, route)) _previewRoute = null;
+      final previewVolume = controller.volume;
+      if (mounted && identical(_controller, controller)) {
+        _previewVolume = previewVolume;
+        await controller.pause();
+        if (!mounted || !identical(_controller, controller)) return;
+        await controller.setVolume(0);
+      }
+    } catch (error) {
+      if (mounted && identical(_controller, controller)) {
+        setState(() => _error = error);
+      }
+    } finally {
+      _openingPreview = false;
     }
   }
 

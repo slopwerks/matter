@@ -53,6 +53,7 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              sessionReadyProvider.overrideWith(() => MutableState(false)),
               currentUserProvider.overrideWith(
                 () => MutableState(
                   const CurrentUser(
@@ -99,6 +100,18 @@ void main() {
         paths.path.completeError(StateError('Cache lookup failed'));
         await tester.pumpAndSettle();
         expect(find.text('无法播放，点击重试'), tap ? findsOneWidget : findsNothing);
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(VideoMessageBubble)),
+        );
+        final calls = paths.calls;
+        container.read(sessionReadyProvider.notifier).value = true;
+        await tester.pumpAndSettle();
+        expect(
+          paths.calls,
+          greaterThan(calls),
+          reason: 'legacy cover preparation resumes with the session',
+        );
+        expect(find.text('无法播放，点击重试'), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );

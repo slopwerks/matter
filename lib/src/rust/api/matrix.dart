@@ -423,9 +423,11 @@ Future<Uint8List?> downloadMediaBytes({required String mxcUrl}) =>
 Future<Uint8List> downloadMediaSourceBytes({
   required String mediaSourceJson,
   required int maxSizeBytes,
+  String? expectedUserId,
 }) => RustLib.instance.api.crateApiMatrixDownloadMediaSourceBytes(
   mediaSourceJson: mediaSourceJson,
   maxSizeBytes: maxSizeBytes,
+  expectedUserId: expectedUserId,
 );
 
 /// Get the current access token for authenticated media requests.
