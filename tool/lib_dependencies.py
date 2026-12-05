@@ -54,9 +54,10 @@ EXCLUDED_LIBS = frozenset({
     'libICE.so.6',
     'libSM.so.6',
     # Audio / font / low-level system libraries
+    # Note: libjack.so.0 and libpipewire-0.3.so.0 are intentionally NOT excluded
+    # because libmpv/libavdevice directly DT_NEEDED them, while many desktop
+    # installs do not ship JACK/PipeWire client libs by default.
     'libasound.so.2',
-    'libjack.so.0',
-    'libpipewire-0.3.so.0',
     'libfontconfig.so.1',
     'libfreetype.so.6',
     'libharfbuzz.so.0',
@@ -77,6 +78,7 @@ EXCLUDED_LIBS = frozenset({
 
 EXCLUDED_PREFIXES = ('ld-linux', 'libnss_')
 LDD_LINE_RE = re.compile(r'^\s*(\S+)\s+=>\s+(.+?)(?:\s+\(0x[0-9a-fA-F]+\))?\s*$')
+LDD_ABS_LINE_RE = re.compile(r'^\s*(/.+?)\s+\(0x[0-9a-fA-F]+\)\s*$')
 
 
 def is_elf_file(path: Path) -> bool:
@@ -114,10 +116,15 @@ def parse_ldd_output(output: str, excluded_names: set[str]) -> dict[str, str]:
     deps: dict[str, str] = {}
     for raw_line in output.splitlines():
         match = LDD_LINE_RE.match(raw_line)
-        if not match:
-            continue
-        soname = os.path.basename(match.group(1))
-        resolved = match.group(2).strip()
+        if match:
+            soname = os.path.basename(match.group(1))
+            resolved = match.group(2).strip()
+        else:
+            abs_match = LDD_ABS_LINE_RE.match(raw_line)
+            if not abs_match:
+                continue
+            resolved = abs_match.group(1).strip()
+            soname = os.path.basename(resolved)
         if is_excluded(soname, excluded_names):
             continue
         if resolved == 'not found':
@@ -180,6 +187,16 @@ def collect_dependencies(bundle_dir: Path, appdir_root: Path) -> dict[str, Path]
             if soname not in to_copy:
                 to_copy[soname] = resolved_path
                 queue.append(resolved_path)
+
+    # sdl2-compat (Arch/Fedora) dlopen()s libSDL3.so.0 in its constructor instead of DT_NEEDED.
+    sdl2_path = to_copy.get('libSDL2-2.0.so.0')
+    if sdl2_path is not None and 'libSDL3.so.0' not in to_copy:
+        sdl3_candidate = sdl2_path.parent / 'libSDL3.so.0'
+        try:
+            if sdl3_candidate.is_file() and b'libSDL3.so.0' in sdl2_path.read_bytes():
+                to_copy['libSDL3.so.0'] = sdl3_candidate
+        except OSError:
+            pass
 
     return to_copy
 

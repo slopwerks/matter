@@ -81,9 +81,18 @@ APPDIR_ROOT="$APPDIR_ROOT" BUNDLE_DIR="$BUNDLE_DIR" python3 tool/lib_dependencie
 # and Flutter's build/ folder leaves .so files at 0644 which causes ldd warnings).
 find "$APPDIR_ROOT/opt/matter/lib" -maxdepth 1 -type f -name '*.so*' -exec chmod 755 {} +
 
-# Patch all bundled .so files to resolve sibling libs from $ORIGIN.
+# Patch all bundled .so files to resolve sibling libs from $ORIGIN, and rewrite
+# any absolute DT_NEEDED paths (e.g. /usr/lib/libmujs.so) to bundled basenames.
 for sofile in "$APPDIR_ROOT"/opt/matter/lib/*.so* ; do
   [[ -f "$sofile" && ! -L "$sofile" ]] || continue
+  while IFS= read -r needed; do
+    if [[ "$needed" == */* ]]; then
+      needed_base="$(basename "$needed")"
+      if [[ -e "$APPDIR_ROOT/opt/matter/lib/$needed_base" ]]; then
+        patchelf --replace-needed "$needed" "$needed_base" "$sofile"
+      fi
+    fi
+  done < <(patchelf --print-needed "$sofile")
   patchelf --set-rpath '$ORIGIN' "$sofile"
 done
 
