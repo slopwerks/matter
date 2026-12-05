@@ -23,6 +23,14 @@ if ! test -f "$BUNDLE_DIR/matter" || ! test -x "$BUNDLE_DIR/matter" || ! test -d
   exit 1
 fi
 
+# Check that required tools are available
+for cmd in python3 patchelf; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "ERROR: Required tool '$cmd' not found in PATH" >&2
+    exit 1
+  fi
+done
+
 # build/ is in Gitignore so we use it for convenience
 APPDIR_ROOT="$project_dir/build/custom/linux-appimage"
 
@@ -39,6 +47,8 @@ mkdir -p "$APPDIR_ROOT/opt/matter"
 mkdir -p "$APPDIR_ROOT/usr"/{bin,share/{applications,metainfo,icons/hicolor/512x512/apps}}
 cp linux/assets/matter.png "$APPDIR_ROOT/moe.aks.matter.png"
 cp linux/assets/matter.png "$APPDIR_ROOT/usr/share/icons/hicolor/512x512/apps/moe.aks.matter.png"
+
+# Generate size variants if ImageMagick is available
 icon_resize_tool=""
 if command -v magick >/dev/null 2>&1; then
   icon_resize_tool="magick"
@@ -52,11 +62,8 @@ if [[ -n "$icon_resize_tool" ]]; then
       "$APPDIR_ROOT/usr/share/icons/hicolor/${size}x${size}/apps/moe.aks.matter.png"
   done
 fi
-# TODO: Figure out how to include the intermediate dependencies
+
 cp -a "$BUNDLE_DIR"/. "$APPDIR_ROOT/opt/matter/"
-# build/ folder seems to have all .so files at 644.
-# Doesn't really break things, but causes a warning when running ldd.
-find "$APPDIR_ROOT/opt/matter/lib" -maxdepth 1 -type f -name '*.so*' -exec chmod 755 {} +
 cp linux/assets/moe.aks.matter.desktop "$APPDIR_ROOT/usr/share/applications/"
 # https://www.freedesktop.org/software/appstream/docs/chap-Metadata.html#spec-component-location
 # Both .metainfo.xml and .appdata.xml are acceptable, but appimagetool only supports the latter.
@@ -66,6 +73,28 @@ ln -s usr/bin/matter "$APPDIR_ROOT/AppRun"
 ln -s usr/share/applications/moe.aks.matter.desktop "$APPDIR_ROOT/moe.aks.matter.desktop"
 ln -s moe.aks.matter.png "$APPDIR_ROOT/.DirIcon"
 ln -s ../../opt/matter/matter "$APPDIR_ROOT/usr/bin/matter"
+
+# Gather and copy in non-system dependencies.
+APPDIR_ROOT="$APPDIR_ROOT" BUNDLE_DIR="$BUNDLE_DIR" python3 tool/lib_dependencies.py
+
+# Ensure owner-writable permissions before patchelf (copied system libs may be 0444/0555,
+# and Flutter's build/ folder leaves .so files at 0644 which causes ldd warnings).
+find "$APPDIR_ROOT/opt/matter/lib" -maxdepth 1 -type f -name '*.so*' -exec chmod 755 {} +
+
+# Patch all bundled .so files to resolve sibling libs from $ORIGIN, and rewrite
+# any absolute DT_NEEDED paths (e.g. /usr/lib/libmujs.so) to bundled basenames.
+for sofile in "$APPDIR_ROOT"/opt/matter/lib/*.so* ; do
+  [[ -f "$sofile" && ! -L "$sofile" ]] || continue
+  while IFS= read -r needed; do
+    if [[ "$needed" == */* ]]; then
+      needed_base="$(basename "$needed")"
+      if [[ -e "$APPDIR_ROOT/opt/matter/lib/$needed_base" ]]; then
+        patchelf --replace-needed "$needed" "$needed_base" "$sofile"
+      fi
+    fi
+  done < <(patchelf --print-needed "$sofile")
+  patchelf --set-rpath '$ORIGIN' "$sofile"
+done
 
 # Only prompt for now
 echo "===AppDir ready==="
