@@ -1,6 +1,22 @@
 # `matrix-sdk-search`
 
 This crate implements a searchable index for messages in a Matrix client.
+It retains the upstream Apache-2.0 license in
+[`../LICENSE-APACHE-2.0`](../LICENSE-APACHE-2.0); Matter's root license does not
+relicense this vendored source.
+
+## Matter index format
+
+The `original-time-v1` directory separates the current schema from legacy room
+indexes without deleting their data or encryption keys. Matter replays cached
+events with a new `.cache-backfilled-v2` marker, preserving the shared remote
+history cursor. Room IDs remain hashed within the versioned directory.
+
+`original_timestamp_ms` is an indexed/fast unsigned integer in milliseconds.
+Missing timestamps are absent, not zero. Results sort by original timestamp and
+original event ID descending; the latter is stored and fast-readable so a
+redacted edit can be mapped to its original and restored. The companion
+`matrix-sdk` patch supplies original-message times for every indexing path.
 
 ## Usage
 

@@ -68,6 +68,18 @@ impl SearchMetrics {
     }
 }
 
+impl Drop for SearchMetrics {
+    fn drop(&mut self) {
+        let Some((started, report)) = self.report.as_mut() else {
+            return;
+        };
+        report.total_us = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
+        if let Ok(json) = serde_json::to_string(report) {
+            super::app_log("debug", "search_perf", json);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,18 +100,6 @@ mod tests {
                 metrics.report.is_none(),
                 "normal searches must not collect a report"
             );
-        }
-    }
-}
-
-impl Drop for SearchMetrics {
-    fn drop(&mut self) {
-        let Some((started, report)) = self.report.as_mut() else {
-            return;
-        };
-        report.total_us = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
-        if let Ok(json) = serde_json::to_string(report) {
-            super::app_log("debug", "search_perf", json);
         }
     }
 }

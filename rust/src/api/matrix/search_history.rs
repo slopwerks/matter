@@ -174,3 +174,88 @@ pub(super) async fn backfill_message_search(
         .ok_or_else(|| api_err("search", "No client created.".to_string()))?;
     backfill_message_search_with_client(&client, room_id).await
 }
+
+pub(super) async fn backfill_media_search(
+    room_id: Option<String>,
+) -> Result<MessageSearchBackfill, String> {
+    let client = get_client()
+        .await
+        .ok_or_else(|| api_err("search", "No client created.".to_owned()))?;
+    backfill_media_search_with_client(&client, room_id).await
+}
+
+pub(super) async fn backfill_media_search_with_client(
+    client: &Client,
+    room_id: Option<String>,
+) -> Result<MessageSearchBackfill, String> {
+    let mut metrics = search_metrics::SearchMetrics::new("media_backfill", room_id.is_some());
+    let room_scoped = room_id.is_some();
+    let scope = message_search_scope_key(client, room_id.as_deref())?;
+    let global_lock = message_search_backfill_lock(&scope).await;
+    let _global_guard = if room_scoped {
+        None
+    } else {
+        Some(global_lock.lock().await)
+    };
+    let rooms = match room_id {
+        Some(id) => vec![get_room_by_id(client, &id)?],
+        None => searchable_rooms(client),
+    };
+    if rooms.is_empty() {
+        return Ok(MessageSearchBackfill {
+            loaded_events: 0,
+            reached_start: true,
+        });
+    }
+    let start = if room_scoped {
+        0
+    } else {
+        SEARCH_CACHE_BACKFILL_PROGRESS
+            .lock()
+            .await
+            .get(&scope)
+            .copied()
+            .unwrap_or(0)
+            % rooms.len()
+    };
+    for distance in 0..rooms.len() {
+        let index = (start + distance) % rooms.len();
+        let room = &rooms[index];
+        let key = message_search_room_key(client, room)?;
+        let lock = message_search_backfill_lock(&key).await;
+        let _guard = lock.lock().await;
+        if MEDIA_SEARCH_HISTORY_COMPLETE.lock().await.contains(&key) {
+            continue;
+        }
+        // Media pages advance the same EventCache cursor as keyword search, so
+        // they must also feed Tantivy. Otherwise a later full-text backfill
+        // would resume from the advanced cursor and permanently miss them.
+        let (reached_start, count) = load_older_search_history(client, room).await?;
+        if reached_start {
+            MEDIA_SEARCH_HISTORY_COMPLETE.lock().await.insert(key);
+        }
+        if !room_scoped {
+            SEARCH_CACHE_BACKFILL_PROGRESS
+                .lock()
+                .await
+                .insert(scope.clone(), (index + 1) % rooms.len());
+        }
+        metrics.count("loaded_events", count);
+        if !room_scoped && count == 0 && reached_start {
+            // An empty room is already at its beginning; rotate to the next
+            // room instead of making the caller retry the same empty page.
+            continue;
+        }
+        return Ok(MessageSearchBackfill {
+            loaded_events: count.min(u32::MAX as usize) as u32,
+            reached_start: reached_start && room_scoped,
+        });
+    }
+    if !room_scoped {
+        SEARCH_CACHE_BACKFILL_PROGRESS.lock().await.remove(&scope);
+    }
+    Ok(MessageSearchBackfill {
+        loaded_events: 0,
+        reached_start: true,
+    })
+}

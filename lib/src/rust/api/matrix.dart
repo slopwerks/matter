@@ -11,7 +11,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'matrix.freezed.dart';
 
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SyncNotification`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Initialize persisted logging before startup session discovery begins.
 void initializeLogStore({required String dataDir}) =>
@@ -1259,13 +1259,16 @@ Future<List<ChatRoom>> searchRooms({
 Future<MessageSearchBackfill> backfillMessageSearch({String? roomId}) =>
     RustLib.instance.api.crateApiMatrixBackfillMessageSearch(roomId: roomId);
 
+Future<MessageSearchBackfill> backfillMediaSearch({String? roomId}) =>
+    RustLib.instance.api.crateApiMatrixBackfillMediaSearch(roomId: roomId);
+
 /// Cooperatively stop the active search for this account and scope. A
 /// currently running Tantivy batch finishes, then the superseded request
 /// exits before scanning more batches or rooms.
 Future<void> cancelMessageSearch({String? roomId}) =>
     RustLib.instance.api.crateApiMatrixCancelMessageSearch(roomId: roomId);
 
-/// Search text already present in the local encrypted index. Room history is
+/// Search the local index, or cached events when a media category is selected. Room history is
 /// backfilled separately so this call never waits for an unbounded chain of
 /// homeserver pagination requests.
 Future<MessageSearchPage> searchMessages({
@@ -1274,12 +1277,14 @@ Future<MessageSearchPage> searchMessages({
   required int offset,
   required int limit,
   List<String>? ignoredUserIds,
+  MessageSearchFilters? filters,
 }) => RustLib.instance.api.crateApiMatrixSearchMessages(
   query: query,
   roomId: roomId,
   offset: offset,
   limit: limit,
   ignoredUserIds: ignoredUserIds,
+  filters: filters,
 );
 
 /// Load a focused slice of the room timeline around one event.
@@ -2186,6 +2191,43 @@ class MessageSearchBackfill {
           reachedStart == other.reachedStart;
 }
 
+/// Dates are UTC milliseconds: inclusive start, exclusive end.
+class MessageSearchFilters {
+  final String? senderId;
+  final PlatformInt64? startTimestampMs;
+  final PlatformInt64? endTimestampMs;
+  final MessageSearchKind? kind;
+
+  const MessageSearchFilters({
+    this.senderId,
+    this.startTimestampMs,
+    this.endTimestampMs,
+    this.kind,
+  });
+
+  static Future<MessageSearchFilters> default_() =>
+      RustLib.instance.api.crateApiMatrixMessageSearchFiltersDefault();
+
+  @override
+  int get hashCode =>
+      senderId.hashCode ^
+      startTimestampMs.hashCode ^
+      endTimestampMs.hashCode ^
+      kind.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageSearchFilters &&
+          runtimeType == other.runtimeType &&
+          senderId == other.senderId &&
+          startTimestampMs == other.startTimestampMs &&
+          endTimestampMs == other.endTimestampMs &&
+          kind == other.kind;
+}
+
+enum MessageSearchKind { image, video, audio, file, link }
+
 class MessageSearchPage {
   final List<MessageSearchResult> results;
   final bool hasMore;
@@ -2217,8 +2259,7 @@ class MessageSearchPage {
           historyComplete == other.historyComplete;
 }
 
-/// A lightweight message-search row. Full timeline events stay on the Rust
-/// side; Flutter loads the surrounding timeline only after a result is tapped.
+/// Hydrated search metadata; previews do not require a separate timeline request.
 class MessageSearchResult {
   final String roomId;
   final String roomName;
@@ -2230,6 +2271,10 @@ class MessageSearchResult {
   final String timestamp;
   final bool isDm;
   final bool isEdited;
+  final ChatMessage? media;
+  final String? thumbnailSourceJson;
+  final int? thumbnailSize;
+  final List<String> links;
 
   const MessageSearchResult({
     required this.roomId,
@@ -2242,6 +2287,10 @@ class MessageSearchResult {
     required this.timestamp,
     required this.isDm,
     required this.isEdited,
+    this.media,
+    this.thumbnailSourceJson,
+    this.thumbnailSize,
+    required this.links,
   });
 
   @override
@@ -2255,7 +2304,11 @@ class MessageSearchResult {
       body.hashCode ^
       timestamp.hashCode ^
       isDm.hashCode ^
-      isEdited.hashCode;
+      isEdited.hashCode ^
+      media.hashCode ^
+      thumbnailSourceJson.hashCode ^
+      thumbnailSize.hashCode ^
+      links.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2271,7 +2324,11 @@ class MessageSearchResult {
           body == other.body &&
           timestamp == other.timestamp &&
           isDm == other.isDm &&
-          isEdited == other.isEdited;
+          isEdited == other.isEdited &&
+          media == other.media &&
+          thumbnailSourceJson == other.thumbnailSourceJson &&
+          thumbnailSize == other.thumbnailSize &&
+          links == other.links;
 }
 
 enum MessageType {

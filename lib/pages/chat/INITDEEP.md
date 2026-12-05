@@ -31,7 +31,8 @@
 | 图片显示与查看器 | [图片气泡](image_message_bubble.dart)、[图片加载](image_message_loader.dart) | [图片集合](image_message_collection.dart)、[查看器](image_viewer.dart)、[加载策略](image_loading_policy.dart) |
 | 音视频、加密媒体和文件 | [媒体准备](media_preparation.dart)、[媒体源](prepared_media_source.dart) | [视频](video_message_bubble.dart)、[音频组件](audio_attachment_player.dart)、[文件](file_message_bubble.dart)、[功能索引](../../features/INITDEEP.md) |
 | 富文本与链接 | [message_text.dart](message_text.dart) | [Matrix 链接组件](matrix_link_widgets.dart)、[链接预览](link_preview.dart)、[功能索引](../../features/INITDEEP.md) 中的 Matrix HTML |
-| 搜索、历史跳转、未读定位 | [search_page.dart](search_page.dart)、[search_results_refresh.dart](search_results_refresh.dart) | [未读导航](unread_navigation.dart)、[最新消息控制](latest_message_control.dart)、[跳转高亮](message_jump_highlight.dart) |
+| 搜索、聊天资料、历史跳转 | [search_page.dart](search_page.dart)、[聊天资料页面](room_shared_media_page.dart) | [筛选](search_filters_dialog.dart)、[媒体预览](search_media_preview.dart)、[结果刷新](search_results_refresh.dart)、[搜索导航状态](../../providers/search_navigation_provider.dart)、[导航控件](search_navigation_controls.dart) |
+| 未读定位与最新消息 | [unread_navigation.dart](unread_navigation.dart) | [最新消息控制](latest_message_control.dart)、[跳转高亮](message_jump_highlight.dart) |
 | 房间信息、权限和成员管理 | [room_management_page.dart](room_management_page.dart) | [权限](room_permissions_page.dart)、[封禁成员](room_banned_members_page.dart)、[管理辅助](room_moderation_helpers.dart) |
 | Space、目录、置顶和贴纸 | [space_page.dart](space_page.dart)、[room_directory_page.dart](room_directory_page.dart) | [Space 详情](space_detail_page.dart)、[置顶](pinned_messages_page.dart)、[贴纸目录](sticker_catalog.dart)、[贴纸包编辑](sticker_pack_editor.dart) |
 

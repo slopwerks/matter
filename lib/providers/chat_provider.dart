@@ -2488,16 +2488,18 @@ class MessageSearchRequest {
   final String? roomId;
   final int offset;
   final int limit;
+  final rust.MessageSearchFilters filters;
 
   const MessageSearchRequest({
     required this.query,
     this.roomId,
     this.offset = 0,
     this.limit = 30,
+    this.filters = const rust.MessageSearchFilters(),
   });
 
   @override
-  int get hashCode => Object.hash(query, roomId, offset, limit);
+  int get hashCode => Object.hash(query, roomId, offset, limit, filters);
 
   @override
   bool operator ==(Object other) =>
@@ -2505,12 +2507,20 @@ class MessageSearchRequest {
       query == other.query &&
       roomId == other.roomId &&
       offset == other.offset &&
-      limit == other.limit;
+      limit == other.limit &&
+      filters == other.filters;
 }
+
+bool hasMessageSearchFilters(rust.MessageSearchFilters filters) =>
+    filters.senderId != null ||
+    filters.startTimestampMs != null ||
+    filters.endTimestampMs != null ||
+    filters.kind != null;
 
 final messageSearchProvider = FutureProvider.autoDispose
     .family<rust.MessageSearchPage, MessageSearchRequest>((ref, request) async {
-      if (request.query.trim().isEmpty) {
+      if (request.query.trim().isEmpty &&
+          !hasMessageSearchFilters(request.filters)) {
         return const rust.MessageSearchPage(
           results: [],
           hasMore: false,
@@ -2529,12 +2539,18 @@ final messageSearchProvider = FutureProvider.autoDispose
         offset: request.offset,
         limit: request.limit,
         ignoredUserIds: filter.ids?.toList(),
+        filters: request.filters,
       );
     });
 
 final messageSearchHistoryBackfillProvider =
     Provider<Future<rust.MessageSearchBackfill> Function(String?)>((ref) {
       return (roomId) => rust.backfillMessageSearch(roomId: roomId);
+    });
+
+final mediaSearchHistoryBackfillProvider =
+    Provider<Future<rust.MessageSearchBackfill> Function(String?)>((ref) {
+      return (roomId) => rust.backfillMediaSearch(roomId: roomId);
     });
 
 /// Send a reply to a message

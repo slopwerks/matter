@@ -86,7 +86,7 @@ pub struct UnencryptedPhysicalRoomIndexBuilder {
 impl UnencryptedPhysicalRoomIndexBuilder {
     /// Build the [`RoomIndex`]
     pub fn build(&self) -> Result<RoomIndex, IndexError> {
-        let path = self.path.join(room_directory_name(&self.room_id));
+        let path = self.path.join("original-time-v1").join(room_directory_name(&self.room_id));
         let mmap_dir = match MmapDirectory::open(path) {
             Ok(dir) => Ok(dir),
             Err(err) => match err {
@@ -118,7 +118,7 @@ pub struct EncryptedPhysicalRoomIndexBuilder {
 impl EncryptedPhysicalRoomIndexBuilder {
     /// Build the [`RoomIndex`]
     pub fn build(&self) -> Result<RoomIndex, IndexError> {
-        let path = self.path.join(room_directory_name(&self.room_id));
+        let path = self.path.join("original-time-v1").join(room_directory_name(&self.room_id));
         let mmap_dir =
             match EncryptedMmapDirectory::open_or_create(path, &self.password, PBKDF_COUNT) {
                 Ok(dir) => Ok(dir),
