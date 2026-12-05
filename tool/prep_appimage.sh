@@ -23,6 +23,14 @@ if ! test -f "$BUNDLE_DIR/matter" || ! test -x "$BUNDLE_DIR/matter" || ! test -d
   exit 1
 fi
 
+# Check that required tools are available
+for cmd in python3 patchelf; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "ERROR: Required tool '$cmd' not found in PATH" >&2
+    exit 1
+  fi
+done
+
 # build/ is in Gitignore so we use it for convenience
 APPDIR_ROOT="$project_dir/build/custom/linux-appimage"
 
@@ -55,7 +63,6 @@ if [[ -n "$icon_resize_tool" ]]; then
   done
 fi
 
-# TODO: Figure out how to include the intermediate dependencies
 cp -a "$BUNDLE_DIR"/. "$APPDIR_ROOT/opt/matter/"
 cp linux/assets/moe.aks.matter.desktop "$APPDIR_ROOT/usr/share/applications/"
 # https://www.freedesktop.org/software/appstream/docs/chap-Metadata.html#spec-component-location
@@ -67,19 +74,18 @@ ln -s usr/share/applications/moe.aks.matter.desktop "$APPDIR_ROOT/moe.aks.matter
 ln -s moe.aks.matter.png "$APPDIR_ROOT/.DirIcon"
 ln -s ../../opt/matter/matter "$APPDIR_ROOT/usr/bin/matter"
 
-# Recursively gather and copy in dependencies.
-# FIXME: VERY early stage implementation.
-python tool/lib_dependencies.py
+# Gather and copy in non-system dependencies.
+APPDIR_ROOT="$APPDIR_ROOT" BUNDLE_DIR="$BUNDLE_DIR" python3 tool/lib_dependencies.py
 
-# Monkey-patch all .so files to RPATH the bundled dir.
-# *more awkward silence* ... It just got more cursed, yes.
-for sofile in "$APPDIR_ROOT"/opt/matter/lib/*.so* ; do
-    patchelf --set-rpath "\$ORIGIN" "$sofile"
-done
-
-# build/ folder seems to have all .so files at 644.
-# Doesn't really break things, but causes a warning when running ldd.
+# Ensure owner-writable permissions before patchelf (copied system libs may be 0444/0555,
+# and Flutter's build/ folder leaves .so files at 0644 which causes ldd warnings).
 find "$APPDIR_ROOT/opt/matter/lib" -maxdepth 1 -type f -name '*.so*' -exec chmod 755 {} +
+
+# Patch all bundled .so files to resolve sibling libs from $ORIGIN.
+for sofile in "$APPDIR_ROOT"/opt/matter/lib/*.so* ; do
+  [[ -f "$sofile" && ! -L "$sofile" ]] || continue
+  patchelf --set-rpath '$ORIGIN' "$sofile"
+done
 
 # Only prompt for now
 echo "===AppDir ready==="
