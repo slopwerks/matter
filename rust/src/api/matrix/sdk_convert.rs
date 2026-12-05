@@ -73,6 +73,7 @@ pub(in crate::api::matrix) fn timeline_item_to_message(
                         msg_type: MessageType::Sticker,
                         image_url,
                         media_source_json: serde_json::to_string(source).ok(),
+                        thumbnail_source_json: None,
                         image_width,
                         image_height,
                         filename: None,

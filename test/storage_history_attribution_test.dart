@@ -71,6 +71,58 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('video covers recover image ownership without a video URL', () async {
+    const roomId = '!video:example.org';
+    final encrypted = jsonEncode({
+      'file': {'url': 'mxc://example.org/private-cover'},
+    });
+    final plain = jsonEncode('mxc://example.org/plain-cover');
+    api.rooms = {
+      roomId: [
+        for (final cover in [encrypted, plain])
+          chatMessageFromMap({
+            'id': cover,
+            'msgType': 'video',
+            'thumbnailSourceJson': cover,
+            'filename': 'clip.mp4',
+            'timestamp': '1',
+          }),
+      ],
+    };
+    final local = await managedMediaFile(account, encrypted, 'video-cover.img');
+    await local.parent.create(recursive: true);
+    await local.writeAsBytes([1, 2, 3]);
+    final url =
+        '$server/_matrix/client/v1/media/download/example.org/plain-cover';
+    final manager = authenticatedMediaCacheManager(
+      url: url,
+      userId: user,
+      homeserver: server,
+    )!;
+    final key = authenticatedMediaCacheKey(
+      url: url,
+      userId: user,
+      homeserver: server,
+    )!;
+    final cached = await manager.putFile(
+      url,
+      Uint8List.fromList([4, 5]),
+      key: key,
+    );
+    final registry = StorageRegistry();
+    await restoreStorageAttribution(
+      userId: user,
+      homeserver: server,
+      registry: registry,
+    );
+    for (final path in [local.path, cached.path]) {
+      final entry = registry.files[path];
+      expect(entry, isNotNull, reason: path);
+      expect(entry!.kind, StorageKind.image);
+      expect(entry.owners.values.single.roomId, roomId);
+    }
+  });
+
   test('SDK history recovers media trimmed from the real 200-message disk snapshot', () async {
     const roomId = '!busy:example.org', url = 'mxc://example.org/old';
     final old = message('old', url);

@@ -13,7 +13,7 @@ use matrix_sdk_base::linked_chunk::{ChunkIdentifier, LinkedChunkId, Position, Up
 use matrix_sdk_test::{event_factory::EventFactory, JoinedRoomBuilder};
 use serde_json::{json, Value};
 
-use super::{cached_media_messages, MessageType};
+use super::{cached_media_messages, media_message, MessageType};
 
 fn raw_event(id: &str, content: Value) -> Value {
     json!({
@@ -25,6 +25,34 @@ fn raw_event(id: &str, content: Value) -> Value {
 
 fn plaintext(value: Value) -> TimelineEvent {
     TimelineEvent::from_plaintext(Raw::from_json_string(value.to_string()).unwrap())
+}
+
+#[test]
+fn history_video_keeps_plain_and_encrypted_covers() {
+    for encrypted in [false, true] {
+        let mut info = json!({"thumbnail_url": "mxc://localhost/cover"});
+        if encrypted {
+            info = json!({"thumbnail_file": {
+                "url": "mxc://localhost/cover", "v": "v2",
+                "key": {"kty": "oct", "key_ops": ["encrypt", "decrypt"], "alg": "A256CTR",
+                    "k": "A".repeat(43), "ext": true},
+                "iv": "A".repeat(22), "hashes": {"sha256": "A".repeat(43)},
+            }});
+        }
+        let event = plaintext(raw_event(
+            "$video-cover",
+            json!({
+                "msgtype": "m.video", "body": "clip.mp4", "url": "mxc://localhost/video", "info": info,
+            }),
+        ));
+        let message = media_message(&event).unwrap();
+        let cover: Value = serde_json::from_str(&message.thumbnail_source_json.unwrap()).unwrap();
+        if encrypted {
+            assert_eq!(cover["file"]["url"], "mxc://localhost/cover");
+        } else {
+            assert_eq!(cover, json!({"url": "mxc://localhost/cover"}));
+        }
+    }
 }
 
 fn image(id: &str) -> TimelineEvent {

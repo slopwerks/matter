@@ -13,6 +13,7 @@ import '../../src/rust/api/matrix.dart' as rust;
 import 'cached_chat_image.dart';
 import 'chat_media_source.dart';
 import 'media_preparation.dart';
+import 'prepared_media_source.dart';
 
 /// Inputs used to decide and resolve an image transfer, without layout state.
 class ImageBubbleSource {
@@ -23,6 +24,7 @@ class ImageBubbleSource {
     required this.filename,
     required this.roomId,
     required this.isSticker,
+    this.boundedPreview = false,
     required this.hasPreview,
     required this.spoilerHidden,
   });
@@ -33,6 +35,7 @@ class ImageBubbleSource {
   final String? filename;
   final String? roomId;
   final bool isSticker;
+  final bool boundedPreview;
   final bool hasPreview;
   final bool spoilerHidden;
 }
@@ -132,12 +135,15 @@ class ImageMessageLoader extends ChangeNotifier {
     int? stickerByteLimit;
     try {
       final unknownStickerSize =
-          source.isSticker &&
+          (source.isSticker || source.boundedPreview) &&
           (source.fileSize == null || source.fileSize! <= 0);
       if (unknownStickerSize && !_manualDownload) {
         stickerByteLimit = await autoDownloadByteLimit(StorageKind.image);
         // The bridge's bounded download API uses a signed 32-bit length.
-        stickerByteLimit = stickerByteLimit.clamp(0, 0x7fffffff);
+        stickerByteLimit = stickerByteLimit.clamp(
+          0,
+          source.boundedPreview ? 2 * 1024 * 1024 : 0x7fffffff,
+        );
       }
       final allowed =
           _manualDownload ||
@@ -212,13 +218,20 @@ class ImageMessageLoader extends ChangeNotifier {
           ? null
           : storageAccountKey(user.id, user.homeserver);
       final filename = source.filename ?? 'image.bin';
-      final maxImageBytes = source.fileSize != null && source.fileSize! > 0
+      final maxImageBytes = source.boundedPreview
+          ? 2 * 1024 * 1024
+          : source.fileSize != null && source.fileSize! > 0
           ? source.fileSize!
           : 16 * 1024 * 1024;
       if (!allowed) {
         final cachedUrl = cachedOriginalMxcUrl(ref, imageUrl) ?? resolved;
         var cached = cachedUrl != null
-            ? await cachedChatImageBytes(ref, cachedUrl, source.roomId)
+            ? await cachedChatImageBytes(
+                ref,
+                cachedUrl,
+                source.roomId,
+                maxBytes: source.boundedPreview ? maxImageBytes : null,
+              )
             : accountKey == null
             ? null
             : await readManagedMediaBytes(
@@ -232,7 +245,12 @@ class ImageMessageLoader extends ChangeNotifier {
                     : StorageOwner(accountKey, source.roomId!),
               );
         if (cached == null && resolved != null && resolved != cachedUrl) {
-          cached = await cachedChatImageBytes(ref, resolved, source.roomId);
+          cached = await cachedChatImageBytes(
+            ref,
+            resolved,
+            source.roomId,
+            maxBytes: source.boundedPreview ? maxImageBytes : null,
+          );
         }
         if (isCurrent()) {
           _update(() {
@@ -246,16 +264,66 @@ class ImageMessageLoader extends ChangeNotifier {
         return;
       }
       if (stickerByteLimit != null && allowed) {
-        // Unknown-size stickers may load automatically, but the transfer must
+        // Unknown-size stickers and video covers may load automatically, but the transfer must
         // enforce the network's byte budget before an image widget sees a URL.
         var stickerBytes = resolved == null
             ? null
-            : await cachedChatImageBytes(ref, resolved, source.roomId);
+            : await cachedChatImageBytes(
+                ref,
+                resolved,
+                source.roomId,
+                maxBytes: source.boundedPreview ? maxImageBytes : null,
+              );
         if (!isCurrent()) return;
+        final managedKey = source.mediaSourceJson;
+        final owner = accountKey != null && source.roomId != null
+            ? StorageOwner(accountKey, source.roomId!)
+            : null;
+        if (stickerBytes == null &&
+            source.boundedPreview &&
+            !kIsWeb &&
+            resolved == null &&
+            accountKey != null &&
+            managedKey != null) {
+          Future<Uint8List?> readCover() => readManagedMediaBytes(
+            account: accountKey,
+            key: managedKey,
+            filename: filename,
+            kind: StorageKind.image,
+            // The local safety cap is independent of the network budget.
+            maxBytes: maxImageBytes,
+            owner: owner,
+          );
+          stickerBytes = await readCover();
+          if (!isCurrent()) return;
+          if (stickerBytes == null) {
+            final prepared = await prepareManagedMedia(
+              account: accountKey,
+              key: managedKey,
+              filename: filename,
+              kind: StorageKind.image,
+              owner: owner,
+              load: () async {
+                final bytes = await rust.downloadMediaSourceBytes(
+                  mediaSourceJson: managedKey,
+                  maxSizeBytes: stickerByteLimit!,
+                  expectedUserId: user?.id,
+                );
+                return prepareDecryptedMediaSource(bytes, filename);
+              },
+            );
+            try {
+              stickerBytes = await readCover();
+            } finally {
+              await prepared.cleanup();
+            }
+          }
+        }
         if (stickerBytes == null) {
           stickerBytes = await rust.downloadMediaSourceBytes(
             mediaSourceJson: source.mediaSourceJson ?? jsonEncode(imageUrl),
             maxSizeBytes: stickerByteLimit,
+            expectedUserId: user?.id,
           );
           if (!isCurrent()) return;
           if (resolved != null) {

@@ -10,9 +10,12 @@ import '../../providers/authenticated_media_cache.dart';
 import '../../providers/chat_provider.dart';
 import 'media_preparation.dart';
 import 'prepared_media_source.dart';
+import 'streaming_media_source.dart';
 
 /// Reuse completed account-scoped media, and keep a lease for the lifetime of
 /// playback. A manual request always bypasses the automatic-download policy.
+/// [preferStreaming] keeps plain video remote; encrypted media still requires
+/// the verified download/decrypt path before playback.
 Future<PreparedMediaSource> prepareChatMediaSource({
   required WidgetRef ref,
   required String? url,
@@ -21,6 +24,7 @@ Future<PreparedMediaSource> prepareChatMediaSource({
   String? roomId,
   StorageKind kind = StorageKind.video,
   required MediaPreparation preparation,
+  bool preferStreaming = false,
 }) async {
   preparation.throwIfCancelled();
   final account = ref.read(currentUserProvider);
@@ -74,7 +78,9 @@ Future<PreparedMediaSource> prepareChatMediaSource({
         mediaSourceJson,
         filename,
         expectedUserId: account.id,
-        preparation: preparation,
+        // A verified cache fill can serve multiple independent consumers.
+        // Each owner is cancelled by guard(), not by cancelling shared I/O.
+        preparation: MediaPreparation(),
       ),
     );
   }
@@ -99,9 +105,19 @@ Future<PreparedMediaSource> prepareChatMediaSource({
   final headers = token == null || !isMatrixMedia
       ? const <String, String>{}
       : {'Authorization': 'Bearer $token'};
-  if (sourceUrl!.startsWith('mxc://') || isMatrixMedia) {
+  if (!preferStreaming && (sourceUrl!.startsWith('mxc://') || isMatrixMedia)) {
     return cached(
       () => prepareRemoteMediaSource(
+        Uri.parse(resolvedUrl),
+        filename,
+        httpHeaders: headers,
+        preparation: accountKey == null ? preparation : MediaPreparation(),
+      ),
+    );
+  }
+  if (preferStreaming) {
+    return guard(
+      prepareStreamingMediaSource(
         Uri.parse(resolvedUrl),
         filename,
         httpHeaders: headers,

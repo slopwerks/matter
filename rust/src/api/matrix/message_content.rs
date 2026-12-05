@@ -142,6 +142,7 @@ pub(super) fn unable_to_decrypt_message(
         msg_type: MessageType::Text,
         image_url: None,
         media_source_json: None,
+        thumbnail_source_json: None,
         image_width: None,
         image_height: None,
         filename: None,

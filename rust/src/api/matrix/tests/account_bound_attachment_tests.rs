@@ -27,6 +27,13 @@ async fn account_bound_apis_reject_a_switched_account_before_access() {
     let wrong = "@wrong:example.org".to_owned();
     let room = "!missing:example.org".to_owned();
     let results = [
+        download_media_source_bytes(
+            r#"{"url":"mxc://localhost/cover"}"#.into(),
+            1024,
+            Some(wrong.clone()),
+        )
+        .await
+        .map(|_| ()),
         send_image_message(
             wrong.clone(),
             room.clone(),
@@ -54,6 +61,7 @@ async fn account_bound_apis_reject_a_switched_account_before_access() {
             wrong.clone(),
             room.clone(),
             vec![1],
+            None,
             "video.mp4".into(),
             None,
             None,
