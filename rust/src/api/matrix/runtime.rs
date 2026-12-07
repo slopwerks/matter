@@ -226,6 +226,12 @@ pub(super) static SEARCH_HISTORY_BACKFILLS: Lazy<Mutex<HashMap<String, Arc<Mutex
 pub(super) static SEARCH_HISTORY_COMPLETE: Lazy<Mutex<HashSet<String>>> =
     Lazy::new(|| Mutex::new(HashSet::new()));
 
+/// Rooms whose media search has paged the shared EventCache back to the start.
+/// Media backfills also feed the full-text index, but keep a separate marker so
+/// they never skip the initial cached-index migration used by keyword search.
+pub(super) static MEDIA_SEARCH_HISTORY_COMPLETE: Lazy<Mutex<HashSet<String>>> =
+    Lazy::new(|| Mutex::new(HashSet::new()));
+
 /// Latest search request for each account and room scope. Superseded searches
 /// stop between room/index batches instead of scanning the remaining rooms.
 pub(super) static SEARCH_QUERY_GENERATIONS: Lazy<Mutex<HashMap<String, u64>>> =

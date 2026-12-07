@@ -209,6 +209,69 @@ while browsing and returns at the top. Editable filters stay visible while
 focused or showing a query. Space details keep the space name, actions and
 room, member and about tabs pinned as the introduction scrolls away.
 
+Message search shares sender, inclusive local-calendar dates and Matrix message-type
+filters across both skins. Filters work without keywords and apply before paging.
+Room details expose the same history-backed search as “聊天资料”, grouped into
+images, videos, audio, files and links; this is not a browser of downloaded cache
+files. Images and videos use responsive, month-grouped thumbnail grids; files,
+audio and links remain compact streams. Search results show the same lightweight
+previews without creating video players while scrolling. Opening media reuses the
+account-scoped cache, decryption and viewers; “在聊天中查看” is a separate action.
+Image galleries are limited to the currently loaded, filtered results in that
+room. Link cards open only explicit HTTP(S) URLs and do not fetch third-party
+page metadata. Encrypted media without a thumbnail stays a clickable placeholder
+instead of downloading its full original for a preview. Older history is loaded
+progressively, retaining the existing progress and retry controls.
+Shared media has its own “聊天资料” page with a title, search field, fixed
+categories and a separate sender/date filter status. Keywords and sender/date
+filters apply across categories; clearing filters leaves the category selected.
+Categories are created on first visit and retain loaded pages and scroll position
+while inactive, but stop their history work and media previews. Changing the query
+or filters resets their result windows; changing accounts discards all retained
+categories and restoration data. Shared media consumes loaded search pages first,
+then backfills one history batch at a time, continuing near the list end or via
+an explicit action. Completion and recoverable failures are distinguished from
+an incomplete history with no matches.
+Category queries read the SDK event cache chunk by chunk and filter candidates
+before building previews, rather than hydrating every full-text index hit.
+Media history backfills also feed the Tantivy index because they advance the
+shared event-cache cursor, but track completion separately so they never skip
+the legacy cached-index migration. Keyword searches without a category retain
+the full-text index path and share the same event cache and history cursor.
+Search dates refer to the original message's SDK-validated timestamp, not the
+time of an edit or redaction. The index stores `original_timestamp_ms` as an
+integer and applies sender/date filters before hydration, preserving millisecond
+precision and the half-open date interval. Hydration still validates filters.
+Index and result ordering both use original time followed by original event ID,
+newest first. Events without a recoverable original time are excluded rather
+than being assigned an edit time or Unix epoch.
+The `matrix-sdk` patch covers automatic indexing and explicit backfill. New
+indexes live under `search_index/original-time-v1/`; legacy indexes and their
+keys remain untouched. The `.cache-backfilled-v2` marker triggers a fresh bounded
+walk of cached events, independent of the remote-history cursor. An interrupted
+walk can replay events after restart without treating the old marker as complete.
+
+Opening a search hit in chat keeps its query, filters, scope and loaded results
+in an account-bound navigation session. A floating toolbar above the composer
+offers newer/older hits, the loaded position (with `+` while history is incomplete),
+return to results and close. Returning restores the result list's scroll offset.
+The toolbar uses the shared `GlassPanel` floating material. While search navigation
+is visible, the latest-message control uses an icon-only slot on the same row;
+the unread capsule, when present, stays above that row instead of squeezing it.
+The toolbar's main row and icon-only latest-message control share a 48 dp height.
+Loading progress overlays the toolbar's bottom edge without changing its layout.
+Up navigates to older hits; down navigates to newer hits. The history-browsing
+notice appears once per search entry, not on each result navigation.
+The floating date reads the first visible message below the header, independent
+of scroll direction and whether a day separator is currently built.
+Search filter status uses a solid overlay surface in Material and a floating
+glass panel in Neu.
+Navigation reuses timeline context loading and the existing message highlight;
+global searches may move between rooms without stacking chat routes. At the
+loaded boundary it refreshes a result prefix and backfills bounded history pages,
+never treating the loaded count as a final total. Failures stay actionable rather
+than skipping hits. Closing or changing accounts invalidates pending navigation.
+
 On mobile, new chat and add space are icon-only FABs owned by the app's outer
 Scaffold, so both clear the floating dock and snack bars. Standalone chat and
 space pages own their own FAB; embedded desktop lists keep the toolbar action.

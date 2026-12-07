@@ -15,8 +15,8 @@
 use std::collections::HashSet;
 
 use tantivy::{
-    DateTime, TantivyDocument,
-    schema::{DateOptions, DateTimePrecision, Field, INDEXED, STORED, STRING, Schema, TEXT},
+    TantivyDocument,
+    schema::{FAST, Field, INDEXED, STORED, STRING, Schema, TEXT},
 };
 
 use crate::{
@@ -72,14 +72,12 @@ impl MatrixSearchIndexSchema for RoomMessageSchema {
     fn new() -> Self {
         let mut schema = Schema::builder();
         let event_id_field = schema.add_text_field("event_id", STORED | STRING);
-        let original_event_id_field = schema.add_text_field("original_event_id", STRING);
+        let original_event_id_field =
+            schema.add_text_field("original_event_id", STORED | STRING | FAST);
         let body_field = schema.add_text_field("body", TEXT);
         let body_ngram_field = schema.add_text_field("body_ngram", STRING);
 
-        let date_options =
-            DateOptions::from(INDEXED).set_fast().set_precision(DateTimePrecision::Seconds);
-
-        let date_field = schema.add_date_field("date", date_options);
+        let date_field = schema.add_u64_field("original_timestamp_ms", INDEXED | FAST);
         let sender_field = schema.add_text_field("sender", STRING);
 
         let default_search_fields = vec![body_field];
@@ -142,15 +140,9 @@ impl MatrixSearchIndexSchema for RoomMessageSchema {
 
         document.add_text(*event_id_field, event_id);
         document.add_text(*body_field, &body);
-        document.add_date(
-            *date_field,
-            DateTime::from_timestamp_millis(
-                timestamp
-                    .map(|timestamp| timestamp.get().into())
-                    // If the timestamp is missing, use 0 as the “no value”.
-                    .unwrap_or(0),
-            ),
-        );
+        if let Some(timestamp) = timestamp {
+            document.add_u64(*date_field, timestamp.get().into());
+        }
         document.add_text(*sender_field, sender);
         document.add_text(*original_event_id_field, original_event_id);
 
@@ -172,7 +164,7 @@ impl TryFrom<Schema> for RoomMessageSchema {
         let original_event_id_field = schema.get_field("original_event_id")?;
         let body_field = schema.get_field("body")?;
         let body_ngram_field = schema.get_field("body_ngram")?;
-        let date_field = schema.get_field("date")?;
+        let date_field = schema.get_field("original_timestamp_ms")?;
         let sender_field = schema.get_field("sender")?;
 
         let default_search_fields = vec![body_field];

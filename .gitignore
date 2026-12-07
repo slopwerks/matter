@@ -94,7 +94,7 @@ local.properties
 .zvec-grep/
 
 .pi/
-docs/
+/docs/
 
 # AppImage packaging
 *.AppImage

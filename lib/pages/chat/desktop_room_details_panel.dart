@@ -12,6 +12,7 @@ import 'material_room_details_panel.dart';
 import 'room_metadata_patch.dart';
 import 'room_management_page.dart';
 import 'room_sticker_packs_page.dart';
+import 'room_shared_media_tile.dart';
 
 class DesktopRoomDetailsPanel extends ConsumerWidget {
   final String roomId;
@@ -80,6 +81,12 @@ class DesktopRoomDetailsPanel extends ConsumerWidget {
           ),
           Divider(color: colors.hairline, height: 1),
           RoomStickerPacksTile(roomId: roomId),
+          RoomSharedMediaTile(
+            roomId: roomId,
+            onTap: onTimelineAction == null
+                ? null
+                : () => onTimelineAction!(RoomPanelAction.media),
+          ),
           Expanded(
             child: membersAsync.when(
               data: (members) => ListView.builder(
@@ -148,6 +155,7 @@ class DesktopRoomDetailsPanel extends ConsumerWidget {
       builder: (_) => RoomManagementPage(
         roomId: roomId,
         roomName: roomName,
+        onTimelineAction: onTimelineAction,
         avatarUrl: avatarUrl,
         onRoomClosed: onRoomLeft,
         onRoomDetailsChanged: onRoomDetailsChanged,

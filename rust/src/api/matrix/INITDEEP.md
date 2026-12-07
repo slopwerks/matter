@@ -38,7 +38,7 @@ Matrix SDK 的应用适配层，负责账号、同步、房间、消息、加密
 
 - 公共签名位于 `crate::api::matrix`，`ffi_*.rs` 声明宏在 `mod.rs` 展开；`runtime.rs` 是共享状态的持有者。
 - FRB v2 API 的 `#[frb]` 标注和声明位于源码中，生成配置见 [flutter_rust_bridge.yaml](../../../../flutter_rust_bridge.yaml)。命名空间、生成物、生命周期和异步行为的修改要求统一见 [FRB 规则](../../../../AGENTS.md#flutter-rust-bridge-frb)。
-- 搜索索引依赖仓库内的 [matrix-sdk-search](../../../vendor/matrix-sdk-search/README.md)，补丁配置在 [Cargo.toml](../../../Cargo.toml)。
+- 搜索事件转换使用 [matrix-sdk 补丁](../../../vendor/matrix-sdk/MATTER-PATCHES.md)，索引存储使用 [matrix-sdk-search](../../../vendor/matrix-sdk-search/README.md)；补丁配置在 [Cargo.toml](../../../Cargo.toml)。原消息时间与迁移规则见 [搜索约定](../../../../docs/ui-conventions.md)。
 
 ## 反模式
 
