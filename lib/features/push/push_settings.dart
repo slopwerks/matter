@@ -13,6 +13,11 @@ import 'web_push_runtime_stub.dart'
 /// relying on FCM; it needs neither a Firebase project nor a gateway.
 enum PushBackend { web, android, sync }
 
+/// Registration id carried by notifications posted from the app's own sync.
+/// Nothing is registered with a gateway for these, so it only identifies the
+/// channel when a notification is tapped.
+const String localSyncRegistrationId = 'local-sync';
+
 String pushSettingsKey(String userId) =>
     'fcm_push_${base64Url.encode(utf8.encode(userId))}';
 
