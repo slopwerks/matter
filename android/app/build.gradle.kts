@@ -105,17 +105,28 @@ android {
 
     buildTypes {
         release {
-            if (!keystorePropertiesFile.exists()) {
-                throw GradleException(
-                    "Release signing requires android/key.properties; refusing to use the debug key.",
-                )
+            // TEMP(dev convenience): incomplete local signing config must not fail
+            // configuration for debug/profile builds; release validation moved to
+            // task-graph time below so release APKs are still never signed with the debug key.
+            if (keystorePropertiesFile.exists() && missingReleaseSigningProperties.isEmpty()) {
+                signingConfig = signingConfigs.getByName("release")
             }
-            if (missingReleaseSigningProperties.isNotEmpty()) {
-                throw GradleException(
-                    "Missing release signing properties: ${missingReleaseSigningProperties.joinToString()}",
-                )
-            }
-            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val buildsRelease = allTasks.any { it.name == "assembleRelease" || it.name == "bundleRelease" }
+    if (buildsRelease) {
+        if (!keystorePropertiesFile.exists()) {
+            throw GradleException(
+                "Release signing requires android/key.properties; refusing to use the debug key.",
+            )
+        }
+        if (missingReleaseSigningProperties.isNotEmpty()) {
+            throw GradleException(
+                "Missing release signing properties: ${missingReleaseSigningProperties.joinToString()}",
+            )
         }
     }
 }
