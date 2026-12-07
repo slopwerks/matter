@@ -55,8 +55,11 @@ Stream<PushTarget> get openedPushes {
   // so merging does not depend on widget initialization order.
   final merged = _androidOpened ??= () {
     final controller = StreamController<PushTarget>.broadcast();
-    unawaited(fcmPushRuntime.opened.listen(controller.add));
-    unawaited(localSyncOpened.listen(controller.add));
+    // App-lifetime fan-in; the subscriptions live as long as the process.
+    // ignore: cancel_subscriptions
+    fcmPushRuntime.opened.listen(controller.add);
+    // ignore: cancel_subscriptions
+    localSyncOpened.listen(controller.add);
     return controller.stream;
   }();
   return merged;
