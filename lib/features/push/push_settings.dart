@@ -8,7 +8,10 @@ import 'web_push_runtime_stub.dart'
     if (dart.library.js_interop) 'web_push_runtime_web.dart'
     as web_push;
 
-enum PushBackend { web, android }
+/// Delivery channel a push registration uses. [sync] runs notifications on
+/// the device's own Matrix sync (Android foreground service) instead of
+/// relying on FCM; it needs neither a Firebase project nor a gateway.
+enum PushBackend { web, android, sync }
 
 String pushSettingsKey(String userId) =>
     'fcm_push_${base64Url.encode(utf8.encode(userId))}';
@@ -86,7 +89,13 @@ class PushSettings {
     enabled: json['enabled'] as bool,
     gatewayUrl: json['gateway_url'] as String,
     appId: json['app_id'] as String,
-    backend: json['backend'] == 'web' ? PushBackend.web : PushBackend.android,
+    // Unknown or legacy values fall back to android so older settings rows
+    // keep working after the enum grows.
+    backend: switch (json['backend']) {
+      'web' => PushBackend.web,
+      'sync' => PushBackend.sync,
+      _ => PushBackend.android,
+    },
     vapidPublicKey: json['vapid_public_key'] as String? ?? '',
     registrationId: json['registration_id'] as String,
     registrations: (json['registrations'] as List)
