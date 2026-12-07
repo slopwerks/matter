@@ -1,4 +1,7 @@
-//! Desktop notifications use the SDK's evaluated push actions, not unread badges.
+//! Local notification events (desktop and Android foreground-sync) use the
+//! SDK's evaluated push actions, not unread badges. The names keep the
+//! "desktop" prefix to avoid churn in generated bindings; Android reuses this
+//! pipeline for its opt-in local-notification channel.
 
 use flutter_rust_bridge::frb;
 use matrix_sdk::{
@@ -49,7 +52,11 @@ pub fn watch_desktop_notifications(sink: crate::frb_generated::StreamSink<Deskto
 }
 
 pub(super) async fn install(client: &Client, identity: ClientIdentity) {
-    if !cfg!(target_os = "linux") {
+    // Rule evaluation and previews are platform-independent; Android joins the
+    // desktop pipeline for local notifications delivered by a foreground-sync
+    // service. Installing here only emits events — whether anything displays
+    // them is decided Dart-side per account and per lifecycle state.
+    if !cfg!(any(target_os = "linux", target_os = "android")) {
         return;
     }
     let started = SystemTime::now()

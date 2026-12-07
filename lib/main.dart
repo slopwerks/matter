@@ -20,6 +20,8 @@ import 'features/storage/storage_image_cache.dart';
 import 'features/storage/storage_providers.dart';
 import 'features/push/push_runtime.dart';
 import 'features/push/desktop_notification_listener.dart';
+import 'features/push/local_sync_listener.dart';
+import 'features/push/local_sync_service.dart';
 import 'features/push/push_notification_listener.dart';
 import 'pages/settings/settings_page.dart';
 import 'pages/login/login_page.dart';
@@ -481,22 +483,27 @@ class _AppRootState extends ConsumerState<_AppRoot>
       themeMode: themeMode,
       builder: (context, child) {
         final appContent = ChatVisualSettingsRoot(
-          child: DesktopNotificationListener(
-            navigatorKey: _navigatorKey,
-            child: PushNotificationListener(
+          child: LocalSyncServiceRoot(
+            child: DesktopNotificationListener(
               navigatorKey: _navigatorKey,
-              child: SessionExpiryListener(
+              child: LocalSyncNotificationListener(
                 navigatorKey: _navigatorKey,
-                onRelogin: (canResume) {
-                  _resumeSession = canResume;
-                  _reloginUser = ref.read(currentUserProvider);
-                  clearActiveSessionState(ref, markSessionReady: true);
-                  _navigatorKey.currentState?.popUntil(
-                    (route) => route.isFirst,
-                  );
-                },
-                child: StorageMaintenanceRoot(
-                  child: AudioPlaybackRoot(child: child!),
+                child: PushNotificationListener(
+                  navigatorKey: _navigatorKey,
+                  child: SessionExpiryListener(
+                    navigatorKey: _navigatorKey,
+                    onRelogin: (canResume) {
+                      _resumeSession = canResume;
+                      _reloginUser = ref.read(currentUserProvider);
+                      clearActiveSessionState(ref, markSessionReady: true);
+                      _navigatorKey.currentState?.popUntil(
+                        (route) => route.isFirst,
+                      );
+                    },
+                    child: StorageMaintenanceRoot(
+                      child: AudioPlaybackRoot(child: child!),
+                    ),
+                  ),
                 ),
               ),
             ),
