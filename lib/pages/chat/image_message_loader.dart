@@ -9,7 +9,7 @@ import '../../features/storage/storage_download_policy.dart';
 import '../../features/storage/storage_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
-import '../../src/rust/api/matrix.dart' as rust;
+import '../../src/rust/api/media_transfer.dart' as rust_transfer;
 import 'cached_chat_image.dart';
 import 'chat_media_source.dart';
 import 'media_preparation.dart';
@@ -43,11 +43,17 @@ class ImageBubbleSource {
 /// Owns download policy, URL resolution, decryption and cancellation.
 /// Pixel handover and all bubble rendering remain with the widget.
 class ImageMessageLoader extends ChangeNotifier {
-  ImageMessageLoader({required this.ref, required this.onLoaded});
+  ImageMessageLoader({
+    required this.ref,
+    required this.onLoaded,
+    this.thumbnailOnly = false,
+  });
 
   final WidgetRef ref;
   final VoidCallback onLoaded;
+  final bool thumbnailOnly;
   bool _disposed = false;
+  bool _resolutionPending = false;
   MediaPreparation? _imagePreparation;
   String? _resolvedUrl;
   Uint8List? _decryptedBytes;
@@ -65,6 +71,26 @@ class ImageMessageLoader extends ChangeNotifier {
   int? get thumbnailWidth => _thumbnailWidth;
   int? get thumbnailHeight => _thumbnailHeight;
 
+  Future<Uint8List> _downloadBytes(
+    MediaPreparation preparation,
+    String mediaSourceJson,
+    int maxSizeBytes, {
+    String? expectedUserId,
+  }) async {
+    final transfer = rust_transfer.MediaTransfer();
+    final detach = preparation.onCancel(transfer.cancel);
+    try {
+      return await rust_transfer.downloadMediaSourceBytesCancellable(
+        transfer: transfer,
+        mediaSourceJson: mediaSourceJson,
+        maxSizeBytes: maxSizeBytes,
+        expectedUserId: expectedUserId,
+      );
+    } finally {
+      detach();
+    }
+  }
+
   String? get resolvedUrl => _resolvedUrl;
   Uint8List? get decryptedBytes => _decryptedBytes;
   bool get isLoadingEncrypted => _isLoadingEncrypted;
@@ -79,6 +105,7 @@ class ImageMessageLoader extends ChangeNotifier {
   }
 
   void reset() {
+    _imagePreparation?.cancel();
     _decisionGeneration++;
     _lastPolicy = null;
     _resolveGeneration++;
@@ -89,6 +116,17 @@ class ImageMessageLoader extends ChangeNotifier {
     _isLoadingEncrypted = false;
     _encryptedLoadFailed = false;
     _resolveFailed = false;
+    _resolutionPending = false;
+  }
+
+  void pause() {
+    _decisionGeneration++;
+    if (!_resolutionPending) return;
+    _resolveGeneration++;
+    _imagePreparation?.cancel();
+    _resolutionPending = false;
+    _lastPolicy = null;
+    _isLoadingEncrypted = false;
   }
 
   bool updateThumbnailSize(int width, int height) {
@@ -137,12 +175,13 @@ class ImageMessageLoader extends ChangeNotifier {
       final unknownStickerSize =
           (source.isSticker || source.boundedPreview) &&
           (source.fileSize == null || source.fileSize! <= 0);
-      if (unknownStickerSize && !_manualDownload) {
+      if ((unknownStickerSize || (thumbnailOnly && imageUrl == null)) &&
+          !_manualDownload) {
         stickerByteLimit = await autoDownloadByteLimit(StorageKind.image);
         // The bridge's bounded download API uses a signed 32-bit length.
         stickerByteLimit = stickerByteLimit.clamp(
           0,
-          source.boundedPreview ? 2 * 1024 * 1024 : 0x7fffffff,
+          source.boundedPreview || thumbnailOnly ? 2 * 1024 * 1024 : 0x7fffffff,
         );
       }
       final allowed =
@@ -154,8 +193,8 @@ class ImageMessageLoader extends ChangeNotifier {
           allowed ||
           (!source.isSticker &&
               imageUrl?.startsWith('mxc://') == true &&
-              source.fileSize != null &&
-              source.fileSize! > 0 &&
+              (thumbnailOnly ||
+                  (source.fileSize != null && source.fileSize! > 0)) &&
               await mayAutoDownload(StorageKind.image, 1));
       if (_disposed ||
           decision != _decisionGeneration ||
@@ -175,6 +214,7 @@ class ImageMessageLoader extends ChangeNotifier {
       final preparation = _imagePreparation = MediaPreparation();
       generation = ++_resolveGeneration;
       started = true;
+      _resolutionPending = true;
       _resolveFailed = false;
       _update(() {
         _downloadBlocked = !allowThumbnail;
@@ -190,7 +230,7 @@ class ImageMessageLoader extends ChangeNotifier {
         if (source.isSticker) {
           // Server thumbnails may contain only the first animation frame.
           resolved = await resolveMxcUrlFull(ref, imageUrl);
-        } else if (allowed) {
+        } else if (allowed && !thumbnailOnly) {
           originalFuture = resolveMxcUrlFull(ref, imageUrl);
           final fallback = Completer<String?>();
           final timer = Timer(Duration.zero, () => fallback.complete(null));
@@ -206,7 +246,7 @@ class ImageMessageLoader extends ChangeNotifier {
             imageUrl,
             width: thumbnailWidth,
             height: thumbnailHeight,
-            useOriginalIfCached: allowed,
+            useOriginalIfCached: allowed && !thumbnailOnly,
           );
         }
       } else {
@@ -264,8 +304,52 @@ class ImageMessageLoader extends ChangeNotifier {
         return;
       }
       if (stickerByteLimit != null && allowed) {
-        // Unknown-size stickers and video covers may load automatically, but the transfer must
-        // enforce the network's byte budget before an image widget sees a URL.
+        if (thumbnailOnly && accountKey != null) {
+          final key = source.mediaSourceJson!;
+          final owner = source.roomId == null
+              ? null
+              : StorageOwner(accountKey, source.roomId!);
+          final prepared = await prepareManagedMedia(
+            account: accountKey,
+            key: key,
+            filename: filename,
+            kind: StorageKind.image,
+            owner: owner,
+            load: () async {
+              preparation.throwIfCancelled();
+              final bytes = await _downloadBytes(
+                preparation,
+                key,
+                stickerByteLimit!,
+                expectedUserId: user?.id,
+              );
+              preparation.throwIfCancelled();
+              return prepareDecryptedMediaSource(bytes, filename);
+            },
+          );
+          try {
+            final bytes = await readManagedMediaBytes(
+              account: accountKey,
+              key: key,
+              filename: filename,
+              kind: StorageKind.image,
+              owner: owner,
+              maxBytes: stickerByteLimit,
+            );
+            if (isCurrent()) {
+              _update(() {
+                _downloadBlocked = false;
+                _decryptedBytes = bytes;
+              });
+            }
+          } finally {
+            await prepared.cleanup();
+          }
+          return;
+        }
+        // Unknown-size stickers and video covers may load automatically, but
+        // the transfer must enforce the network's byte budget before an image
+        // widget sees a URL.
         var stickerBytes = resolved == null
             ? null
             : await cachedChatImageBytes(
@@ -304,9 +388,10 @@ class ImageMessageLoader extends ChangeNotifier {
               kind: StorageKind.image,
               owner: owner,
               load: () async {
-                final bytes = await rust.downloadMediaSourceBytes(
-                  mediaSourceJson: managedKey,
-                  maxSizeBytes: stickerByteLimit!,
+                final bytes = await _downloadBytes(
+                  MediaPreparation(),
+                  managedKey,
+                  stickerByteLimit!,
                   expectedUserId: user?.id,
                 );
                 return prepareDecryptedMediaSource(bytes, filename);
@@ -320,9 +405,10 @@ class ImageMessageLoader extends ChangeNotifier {
           }
         }
         if (stickerBytes == null) {
-          stickerBytes = await rust.downloadMediaSourceBytes(
-            mediaSourceJson: source.mediaSourceJson ?? jsonEncode(imageUrl),
-            maxSizeBytes: stickerByteLimit,
+          stickerBytes = await _downloadBytes(
+            preparation,
+            source.mediaSourceJson ?? jsonEncode(imageUrl),
+            stickerByteLimit,
             expectedUserId: user?.id,
           );
           if (!isCurrent()) return;
@@ -350,9 +436,11 @@ class ImageMessageLoader extends ChangeNotifier {
         _encryptedLoadFailed = false;
         Uint8List bytes;
         if (accountKey == null || kIsWeb) {
-          bytes = await rust.downloadMediaSourceBytes(
-            mediaSourceJson: mediaSourceJson,
-            maxSizeBytes: maxImageBytes,
+          bytes = await _downloadBytes(
+            preparation,
+            mediaSourceJson,
+            maxImageBytes,
+            expectedUserId: user?.id,
           );
         } else {
           final prepared = await prepareChatMediaSource(
@@ -415,7 +503,8 @@ class ImageMessageLoader extends ChangeNotifier {
       }
     } finally {
       if (started && generation == _resolveGeneration) {
-        _isLoadingEncrypted = false;
+        _resolutionPending = false;
+        if (!_disposed) _update(() => _isLoadingEncrypted = false);
       }
     }
   }

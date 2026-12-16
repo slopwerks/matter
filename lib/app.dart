@@ -20,6 +20,7 @@ import 'providers/auth_provider.dart';
 import 'providers/chat_provider.dart';
 import 'providers/material_color_provider.dart';
 import 'providers/navigation_provider.dart';
+import 'providers/search_navigation_provider.dart';
 import 'providers/startup_page_provider.dart';
 import 'providers/text_selection_target.dart';
 import 'src/rust/api/matrix.dart' as rust;
@@ -405,6 +406,12 @@ class _MatterAppState extends ConsumerState<MatterApp> {
   }
 
   Future<void> _selectRoom(rust.ChatRoom room, {String? messageId}) async {
+    final search = ref.read(searchNavigationProvider);
+    if (search.session != null &&
+        (search.session!.selectedRoomId != room.id ||
+            search.session!.selectedEventId != messageId)) {
+      ref.read(searchNavigationProvider.notifier).close();
+    }
     _conversationNavigator.currentState?.popUntil((route) => route.isFirst);
     _navigationRevision++;
     if (room.roomType == 'space') {
@@ -417,6 +424,12 @@ class _MatterAppState extends ConsumerState<MatterApp> {
     if (_selectedRoom?.id == room.id) {
       if (_selectedMessageId != messageId) {
         setState(() => _selectedMessageId = messageId);
+      } else if (messageId != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ChatDetailPage.jumpToMessage(_selectedChatKey, messageId);
+          }
+        });
       }
       final selectedRoom = _selectedRoom!;
       final refreshedRoom = _reconcileSelectedRoomDetails(selectedRoom, room);
@@ -905,6 +918,11 @@ class _MatterAppState extends ConsumerState<MatterApp> {
                               roomId: selectedRoom.id,
                               roomName: selectedRoom.name,
                               avatarUrl: selectedRoom.avatarUrl,
+                              onTimelineAction: (action) =>
+                                  ChatDetailPage.openPanelAction(
+                                    _selectedChatKey,
+                                    action,
+                                  ),
                               onRoomLeft: _clearSelectedRoom,
                               onRoomDetailsChanged: (patch) =>
                                   _desktopRoomDetailsHandler?.call(patch),

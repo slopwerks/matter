@@ -65,6 +65,7 @@ class LatestMessageControl extends StatefulWidget {
   final bool showSentNotice;
   final Widget? unreadControl;
   final VoidCallback onPressed;
+  final bool compact;
 
   const LatestMessageControl({
     super.key,
@@ -72,6 +73,7 @@ class LatestMessageControl extends StatefulWidget {
     required this.showSentNotice,
     this.unreadControl,
     required this.onPressed,
+    this.compact = false,
   });
 
   @override
@@ -200,7 +202,11 @@ class _LatestMessageControlState extends State<LatestMessageControl>
             MediaQuery.sizeOf(context).width - 32,
           )
         : _expandedWidth;
-    final height = material ? materialTimelinePillHeight(context) : 44.0;
+    final height = widget.compact
+        ? kMinInteractiveDimension
+        : material
+        ? materialTimelinePillHeight(context)
+        : 44.0;
     painter.text = TextSpan(text: '回到最新', style: theme.textTheme.labelMedium);
     painter.layout();
     final jumpWidth =
@@ -235,7 +241,9 @@ class _LatestMessageControlState extends State<LatestMessageControl>
                 start: 0,
                 end: 0.65,
               );
-              final arrowExit = _intervalProgress(value, start: 0, end: 0.22);
+              final arrowExit = widget.compact
+                  ? 0.0
+                  : _intervalProgress(value, start: 0, end: 0.22);
               return Semantics(
                 button: true,
                 label: widget.showSentNotice ? '消息已发送，查看最新消息' : '滚动到最新消息',
@@ -254,11 +262,13 @@ class _LatestMessageControlState extends State<LatestMessageControl>
                       onTap: widget.onPressed,
                       customBorder: shape,
                       child: Ink(
-                        width: lerpDouble(
-                          material ? jumpWidth : _collapsedWidth,
-                          expandedWidth,
-                          widthProgress,
-                        ),
+                        width: widget.compact
+                            ? kMinInteractiveDimension
+                            : lerpDouble(
+                                material ? jumpWidth : _collapsedWidth,
+                                expandedWidth,
+                                widthProgress,
+                              ),
                         height: height,
                         decoration: material
                             ? ShapeDecoration(
@@ -284,7 +294,7 @@ class _LatestMessageControlState extends State<LatestMessageControl>
                                 opacity: 1 - arrowExit,
                                 child: Transform.translate(
                                   offset: Offset(0, -6 * arrowExit),
-                                  child: material
+                                  child: material && !widget.compact
                                       ? FittedBox(
                                           fit: BoxFit.scaleDown,
                                           child: Row(
@@ -315,18 +325,23 @@ class _LatestMessageControlState extends State<LatestMessageControl>
                                         )
                                       : Icon(
                                           Icons.keyboard_arrow_down_rounded,
-                                          color: colors.text,
+                                          color: material
+                                              ? theme
+                                                    .colorScheme
+                                                    .onSecondaryContainer
+                                              : colors.text,
                                           size: 25,
                                         ),
                                 ),
                               ),
-                              _buildNotice(
-                                value,
-                                material
-                                    ? expandedWidth -
-                                          2 * materialTimelinePillInset
-                                    : expandedWidth,
-                              ),
+                              if (!widget.compact)
+                                _buildNotice(
+                                  value,
+                                  material
+                                      ? expandedWidth -
+                                            2 * materialTimelinePillInset
+                                      : expandedWidth,
+                                ),
                             ],
                           ),
                         ),

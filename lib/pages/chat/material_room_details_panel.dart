@@ -15,8 +15,9 @@ import '../../widgets/material_detail_card.dart';
 import 'material_room_member_rows.dart';
 import 'room_moderation_helpers.dart';
 import 'room_sticker_packs_page.dart';
+import 'room_shared_media_tile.dart';
 
-enum RoomPanelAction { manage, search, pins }
+enum RoomPanelAction { manage, search, pins, media }
 
 /// Conversation information shared by the supporting pane and its modal view.
 class MaterialRoomDetailsPanel extends ConsumerWidget {
@@ -121,6 +122,13 @@ class MaterialRoomDetailsPanel extends ConsumerWidget {
                         subtitle: const Text('资料、成员与消息设置'),
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: onManage,
+                      ),
+                      const Divider(),
+                      RoomSharedMediaTile(
+                        roomId: roomId,
+                        onTap: onTimelineAction == null
+                            ? null
+                            : () => onTimelineAction!(RoomPanelAction.media),
                       ),
                       const Divider(),
                       RoomStickerPacksTile(roomId: roomId),

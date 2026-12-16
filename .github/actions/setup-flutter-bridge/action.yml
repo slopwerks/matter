@@ -80,7 +80,8 @@ runs:
           bridge-v2-${{ runner.os }}-${{ inputs.flutter-version }}-2.13.0-${{
             hashFiles('rust/src/**/*.rs', '!rust/src/frb_generated.rs',
               'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/.cargo/config.toml',
-              'rust/vendor/**/*.rs', 'rust/vendor/**/Cargo.toml',
+              'rust/vendor/**/*.rs', 'rust/vendor/**/*.md',
+              'rust/vendor/**/.cargo/mermaid.html', 'rust/vendor/**/Cargo.toml',
               'rust/vendor/**/Cargo.lock', '!rust/vendor/**/target/**',
               'lib/src/rust/api/**', 'flutter_rust_bridge.yaml',
               'pubspec.lock') }}

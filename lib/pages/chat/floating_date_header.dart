@@ -1,23 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/neu_colors.dart';
 import 'chat_timestamp.dart';
 import 'date_separator.dart';
-
-/// A timeline day-boundary used by [FloatingDateHeader] to decide which date
-/// label is currently under the top edge of the viewport.
-class DateBoundary {
-  /// Display label, e.g. "今天" / "昨天" / "3月5日".
-  final String label;
-
-  /// Earliest (oldest) message timestamp (ms string) belonging to this day,
-  /// used to order boundaries.
-  final String leadingTimestamp;
-
-  const DateBoundary({required this.label, required this.leadingTimestamp});
-}
 
 /// Telegram-style floating date chip pinned to the top of the chat viewport.
 ///
@@ -30,21 +18,14 @@ class FloatingDateHeader extends StatefulWidget {
   final ScrollController scrollController;
   final GlobalKey scrollViewportKey;
 
-  /// Day boundaries derived from the timeline, ordered oldest → newest.
-  final List<DateBoundary> boundaries;
-
-  /// Keys of the rendered date separators, one per [boundaries] entry, used
-  /// to read on-screen positions. May be empty before first layout; the chip
-  /// just hides in that case.
-  final List<GlobalKey> separatorKeys;
+  final ValueListenable<Map<GlobalKey, String>> messageTimestamps;
   final double topInset;
 
   const FloatingDateHeader({
     super.key,
     required this.scrollController,
     required this.scrollViewportKey,
-    required this.boundaries,
-    required this.separatorKeys,
+    required this.messageTimestamps,
     this.topInset = 0,
   });
 
@@ -55,9 +36,8 @@ class FloatingDateHeader extends StatefulWidget {
 class _FloatingDateHeaderState extends State<FloatingDateHeader> {
   String? _currentLabel;
   bool _visible = false;
-  double? _lastPixels;
-  bool _scrollingTowardOlder = false;
   bool _updateScheduled = false;
+  bool _showOnUpdate = false;
   Timer? _hideTimer;
 
   static const _hideDelay = Duration(milliseconds: 1600);
@@ -66,11 +46,8 @@ class _FloatingDateHeaderState extends State<FloatingDateHeader> {
   void initState() {
     super.initState();
     widget.scrollController.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.scrollController.hasClients) {
-        _lastPixels = widget.scrollController.position.pixels;
-      }
-    });
+    widget.messageTimestamps.addListener(_scheduleUpdate);
+    _scheduleUpdate();
   }
 
   @override
@@ -79,7 +56,15 @@ class _FloatingDateHeaderState extends State<FloatingDateHeader> {
     if (!identical(oldWidget.scrollController, widget.scrollController)) {
       oldWidget.scrollController.removeListener(_onScroll);
       widget.scrollController.addListener(_onScroll);
-      _lastPixels = null;
+    }
+    if (!identical(oldWidget.messageTimestamps, widget.messageTimestamps)) {
+      oldWidget.messageTimestamps.removeListener(_scheduleUpdate);
+      widget.messageTimestamps.addListener(_scheduleUpdate);
+    }
+    if (!identical(oldWidget.messageTimestamps, widget.messageTimestamps) ||
+        oldWidget.topInset != widget.topInset ||
+        oldWidget.scrollController != widget.scrollController) {
+      _scheduleUpdate();
     }
   }
 
@@ -87,23 +72,17 @@ class _FloatingDateHeaderState extends State<FloatingDateHeader> {
   void dispose() {
     _hideTimer?.cancel();
     widget.scrollController.removeListener(_onScroll);
+    widget.messageTimestamps.removeListener(_scheduleUpdate);
     super.dispose();
   }
 
   void _onScroll() {
     _hideTimer?.cancel();
-    if (widget.scrollController.hasClients) {
-      final pixels = widget.scrollController.position.pixels;
-      final previous = _lastPixels;
-      if (previous != null) {
-        final delta = pixels - previous;
-        if (delta.abs() > 0.01) {
-          // reverse:true timelines increase their scroll offset toward history.
-          _scrollingTowardOlder = delta > 0;
-        }
-      }
-      _lastPixels = pixels;
-    }
+    _showOnUpdate = true;
+    _scheduleUpdate();
+  }
+
+  void _scheduleUpdate() {
     // Scroll listeners can run while keyed sliver children are being moved.
     // Their layout offsets are only safe to inspect after the frame's layout.
     if (_updateScheduled) return;
@@ -112,63 +91,51 @@ class _FloatingDateHeaderState extends State<FloatingDateHeader> {
       _updateScheduled = false;
       if (!mounted) return;
       final label = _computeCurrentLabel();
-      if (!_visible || label != _currentLabel) {
+      final show = _showOnUpdate;
+      _showOnUpdate = false;
+      if (show || label != _currentLabel) {
         setState(() {
-          _visible = true;
+          if (show) _visible = true;
           _currentLabel = label;
         });
       }
+      if (!show) return;
       _hideTimer?.cancel();
       _hideTimer = Timer(_hideDelay, () {
         if (mounted) setState(() => _visible = false);
       });
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// Determine the day label for the message currently sitting at the top
-  /// edge of the viewport, by inspecting the rendered separator positions.
   String? _computeCurrentLabel() {
     final viewportBox =
         widget.scrollViewportKey.currentContext?.findRenderObject()
             as RenderBox?;
     if (viewportBox == null || !viewportBox.attached || !viewportBox.hasSize) {
-      return _currentLabel;
+      return null;
     }
 
-    // Pick the nearest rendered day separator at or above the viewport top.
-    const activationLine = 1.0;
-    int? bestIndex;
-    double bestTop = double.negativeInfinity;
-    final keys = widget.separatorKeys;
-    for (var i = 0; i < widget.boundaries.length && i < keys.length; i++) {
-      final box = keys[i].currentContext?.findRenderObject() as RenderBox?;
+    final activationLine = widget.topInset;
+    String? timestamp;
+    var bestTop = double.infinity;
+    for (final entry in widget.messageTimestamps.value.entries) {
+      final box = entry.key.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.attached || !box.hasSize) continue;
       final top = box.localToGlobal(Offset.zero, ancestor: viewportBox).dy;
-      if (top <= activationLine && top >= bestTop) {
+      final bottom = top + box.size.height;
+      if (bottom <= activationLine || top >= viewportBox.size.height) continue;
+      if (top < bestTop) {
         bestTop = top;
-        bestIndex = i;
+        timestamp = entry.value;
       }
     }
-
-    final resolvedIndex = bestIndex == null
-        ? null
-        : resolveFloatingDateBoundaryIndex(
-            separatorIndex: bestIndex,
-            boundaryCount: widget.boundaries.length,
-            scrollingTowardOlder: _scrollingTowardOlder,
-          );
-    return (resolvedIndex == null
-            ? null
-            : widget.boundaries[resolvedIndex].label) ??
-        _currentLabel ??
-        (widget.boundaries.isEmpty ? null : widget.boundaries.last.label);
+    return timestamp == null ? null : formatChatDate(timestamp);
   }
 
   @override
   Widget build(BuildContext context) {
-    final label =
-        _currentLabel ??
-        (widget.boundaries.isEmpty ? null : widget.boundaries.last.label);
+    final label = _currentLabel;
     final show = _visible && label != null;
     return Positioned(
       top: 10 + widget.topInset,
@@ -188,20 +155,6 @@ class _FloatingDateHeaderState extends State<FloatingDateHeader> {
       ),
     );
   }
-}
-
-int? resolveFloatingDateBoundaryIndex({
-  required int separatorIndex,
-  required int boundaryCount,
-  required bool scrollingTowardOlder,
-}) {
-  if (boundaryCount <= 0 ||
-      separatorIndex < 0 ||
-      separatorIndex >= boundaryCount) {
-    return null;
-  }
-  if (!scrollingTowardOlder) return separatorIndex;
-  return separatorIndex > 0 ? separatorIndex - 1 : 0;
 }
 
 class _DateChip extends StatelessWidget {
@@ -238,23 +191,4 @@ class _DateChip extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Build the ordered day boundaries (oldest → newest) plus their separator
-/// keys from the displayed messages. Each boundary represents the first
-/// message of a new day; the separator that marks it is the [DateSeparator]
-/// rendered just above that message in the reversed timeline.
-List<DateBoundary> buildDateBoundaries(List<String> timestamps) {
-  final boundaries = <DateBoundary>[];
-  String? lastKey;
-  for (final ts in timestamps) {
-    final key = chatDateKey(ts);
-    if (key != lastKey) {
-      lastKey = key;
-      boundaries.add(
-        DateBoundary(label: formatChatDate(ts), leadingTimestamp: ts),
-      );
-    }
-  }
-  return boundaries;
 }

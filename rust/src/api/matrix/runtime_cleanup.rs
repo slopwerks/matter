@@ -93,6 +93,10 @@ pub(super) async fn clear_account_runtime_state(user_id: &str) {
         let mut complete = SEARCH_HISTORY_COMPLETE.lock().await;
         complete.retain(|key| !key.starts_with(&format!("{user_id}\n")));
     }
+    {
+        let mut complete = MEDIA_SEARCH_HISTORY_COMPLETE.lock().await;
+        complete.retain(|key| !key.starts_with(&format!("{user_id}\n")));
+    }
     // Queued mutations for this account (keys are `{kind}:{user_id}:...`,
     // `ignored:{user_id}`, or the room-scoped `pinned:{room_id}` shared
     // across accounts) are deliberately NOT dropped. Their background tails

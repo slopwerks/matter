@@ -52,7 +52,7 @@ pub(super) async fn persisted_search_backfill_marker(
             .collect::<String>();
         entry
             .search_index_dir
-            .join(".cache-backfilled-v1")
+            .join(".cache-backfilled-v2")
             .join(room_digest)
     })
 }

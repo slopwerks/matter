@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 
 use super::{
     app_log, message_search_is_current, search_metrics, search_result_from_event,
-    MessageSearchResult,
+    MessageSearchFilters, MessageSearchResult,
 };
 
 const CONCURRENCY: usize = 8;
@@ -83,6 +83,7 @@ pub(super) struct HydrationContext<'a> {
     pub(super) client: &'a Client,
     pub(super) room: &'a Room,
     pub(super) terms: &'a [String],
+    pub(super) filters: &'a MessageSearchFilters,
     pub(super) ignored: Option<&'a HashSet<String>>,
     pub(super) is_dm: bool,
     pub(super) sender_names: &'a SenderNames,
@@ -97,16 +98,7 @@ impl HydrationContext<'_> {
 
     async fn convert(&self, event: TimelineEvent, hydration_us: u64, cached: bool) -> Candidate {
         let converting = search_metrics::start();
-        let result = search_result_from_event(
-            self.client,
-            self.room,
-            event,
-            self.terms,
-            self.ignored,
-            self.is_dm,
-            self.sender_names,
-        )
-        .await;
+        let result = search_result_from_event(self, event, None).await;
         Candidate {
             result,
             hydration_us,

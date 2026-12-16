@@ -204,6 +204,8 @@ class FileMessageBubble extends ConsumerStatefulWidget {
   final Widget? reactions;
   final double maxWidth;
   final BorderRadius? borderRadius;
+  final bool compact;
+  final bool autoCache;
 
   const FileMessageBubble({
     super.key,
@@ -221,6 +223,8 @@ class FileMessageBubble extends ConsumerStatefulWidget {
     this.reactions,
     this.maxWidth = 312,
     this.borderRadius,
+    this.compact = false,
+    this.autoCache = true,
   });
 
   @override
@@ -487,10 +491,9 @@ class _FileMessageBubbleState extends ConsumerState<FileMessageBubble> {
     final decrypting = task?.phase == FileDownloadPhase.decrypting;
     final failed = task?.phase == FileDownloadPhase.failed;
     final caption = widget.caption?.trim();
-    final effectiveMaxWidth = math.min(
-      widget.maxWidth,
-      TimelineBubbleFrame.maxWidth(context),
-    );
+    final effectiveMaxWidth = widget.compact
+        ? widget.maxWidth
+        : math.min(widget.maxWidth, TimelineBubbleFrame.maxWidth(context));
     final minWidth = math.min(220.0, effectiveMaxWidth);
 
     final subtitle = _subtitleText(
@@ -506,7 +509,7 @@ class _FileMessageBubbleState extends ConsumerState<FileMessageBubble> {
         maxWidth: effectiveMaxWidth,
       ),
       child: Container(
-        decoration: decoration,
+        decoration: widget.compact ? null : decoration,
         child: ClipPath.shape(
           shape: shape,
           child: Stack(
@@ -525,7 +528,11 @@ class _FileMessageBubbleState extends ConsumerState<FileMessageBubble> {
                       12,
                       12,
                       12,
-                      widget.reactions != null ? 26 : 24,
+                      widget.compact
+                          ? 12
+                          : widget.reactions != null
+                          ? 26
+                          : 24,
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -708,7 +715,7 @@ class _FileMessageBubbleState extends ConsumerState<FileMessageBubble> {
                   ),
                 ),
               ),
-              if (widget.roomId != null)
+              if (widget.roomId != null && widget.autoCache)
                 AutomaticAttachmentCache(
                   filename: _safeFilename,
                   url: widget.imageUrl,

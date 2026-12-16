@@ -52,7 +52,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            clang cmake ninja-build pkg-config imagemagick \
+            clang cmake ninja-build pkg-config imagemagick patchelf \
             libgtk-3-dev liblzma-dev libsecret-1-dev \
             libmpv-dev libepoxy-dev libayatana-appindicator3-dev
 

@@ -22,11 +22,10 @@ use std::{
 };
 
 use once_cell::sync::OnceCell;
-use ruma::{
-    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt,
-};
+use ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId};
 use tantivy::{
-    DateTime, Index, IndexReader, Order, ReloadPolicy, TantivyDocument, Term,
+    Index, IndexReader, Order, ReloadPolicy, TantivyDocument, Term,
+    collector::sort_key::{SortByStaticFastValue, SortByString},
     collector::{Count, TopDocs},
     directory::error::OpenDirectoryError,
     query::{QueryParser, TermQuery},
@@ -54,7 +53,7 @@ pub struct IndexableEvent {
     pub(crate) original_event_id: OwnedEventId,
     /// The sender of the event.
     pub(crate) sender: OwnedUserId,
-    /// The origin server timestamp of the event.
+    /// The original message's timestamp, even when indexing an edit.
     ///
     /// Please use the `matrix_sdk_common::TimelineEvent::timestamp` as much as
     /// possible as it protects against malformed `origin_server_ts`. At worst,
@@ -76,10 +75,6 @@ impl fmt::Debug for IndexableEvent {
     }
 }
 
-/// Maximum value for the timestamp to not overflow when converted to
-/// nanoseconds by Tantivy. See [`IndexableEvent::new`] to learn more.
-const MAX_MILLISECONDS: u64 = (i64::MAX / 1_000_000).cast_unsigned();
-
 /// Run a closure that performs blocking I/O either on the Tokio blocking thread
 /// pool (if called from within a Tokio runtime) or directly on the current
 /// thread (e.g. in unit tests that do not set up a runtime).
@@ -100,22 +95,9 @@ impl IndexableEvent {
         event_id: OwnedEventId,
         original_event_id: OwnedEventId,
         sender: OwnedUserId,
-        mut timestamp: Option<MilliSecondsSinceUnixEpoch>,
+        timestamp: Option<MilliSecondsSinceUnixEpoch>,
         body: String,
     ) -> Self {
-        // Tantivy will transform the number of milliseconds to nanoseconds
-        // by multiplying by 1_000_000 [1]. If the number of milliseconds is too
-        // big, the multiplication will overflow.
-        //
-        // To avoid this panic, we cap the number of milliseconds to a maximum value.
-        //
-        // [1]: https://github.com/quickwit-oss/tantivy/blob/31ca1a8ba290b425f871d2e2384592045ec01b8d/common/src/datetime.rs#L62-L67
-        if let Some(timestamp) = &mut timestamp {
-            *timestamp = MilliSecondsSinceUnixEpoch(
-                timestamp.get().min(UInt::new_saturating(MAX_MILLISECONDS)),
-            );
-        }
-
         Self { event_id, original_event_id, sender, timestamp, body }
     }
 }
@@ -266,12 +248,18 @@ impl RoomIndex {
             // `pagination_offset`, and a score-ordered index would page over an
             // unstable order (Tantivy scores tie at 1.0 for the exact-term
             // n-gram queries Matter builds), which can skip or repeat results.
-            &TopDocs::with_limit(max_number_of_results)
-                .and_offset(offset)
-                .order_by_fast_field::<DateTime>(
-                    self.schema.get_field_name(self.schema.date_field()),
+            &TopDocs::with_limit(max_number_of_results).and_offset(offset).order_by((
+                (
+                    SortByStaticFastValue::<u64>::for_field(
+                        self.schema.get_field_name(self.schema.date_field()),
+                    ),
                     Order::Desc,
                 ),
+                (
+                    SortByString::for_field(self.schema.get_field_name(self.schema.deletion_key())),
+                    Order::Desc,
+                ),
+            )),
         )?;
         let mut ret: Vec<(f32, OwnedEventId)> = Vec::new();
         let pk = self.schema.primary_key();
@@ -288,6 +276,26 @@ impl RoomIndex {
         }
 
         Ok(ret)
+    }
+
+    /// Resolve an indexed version to its original message, including redacted edits.
+    pub fn original_event_id(
+        &self,
+        event_id: &EventId,
+    ) -> Result<Option<OwnedEventId>, IndexError> {
+        self.ensure_reader_current()?;
+        let searcher = self.reader()?.searcher();
+        let term = Term::from_field_text(self.schema.primary_key(), event_id.as_str());
+        let query = TermQuery::new(term, IndexRecordOption::Basic);
+        let hits = searcher.search(&query, &TopDocs::with_limit(1).order_by_score())?;
+        let Some((_, address)) = hits.first() else {
+            return Ok(None);
+        };
+        let document: TantivyDocument = searcher.doc(*address)?;
+        Ok(document
+            .get_first(self.schema.deletion_key())
+            .and_then(|value| value.as_str())
+            .and_then(|value| OwnedEventId::try_from(value).ok()))
     }
 
     fn events_to_be_removed(&self, event_id: &EventId) -> Result<Vec<OwnedEventId>, IndexError> {
@@ -528,7 +536,7 @@ mod tests {
 
     use matrix_sdk_test::event_factory::EventFactory;
     use ruma::{
-        EventId, event_id,
+        EventId, UInt, event_id,
         events::{
             AnySyncMessageLikeEvent,
             room::message::{
@@ -540,8 +548,8 @@ mod tests {
     };
 
     use super::{
-        IndexableEvent, MAX_MILLISECONDS, MilliSecondsSinceUnixEpoch, RoomIndex,
-        RoomIndexOperation, UInt, builder::RoomIndexBuilder,
+        IndexableEvent, MilliSecondsSinceUnixEpoch, RoomIndex, RoomIndexOperation,
+        builder::RoomIndexBuilder,
     };
     use crate::error::IndexError;
 
@@ -671,30 +679,19 @@ mod tests {
     }
 
     #[test]
-    fn test_indexable_event_timestamp_is_capped() {
+    fn test_indexable_event_timestamp_preserves_milliseconds() {
         let event_id = event_id!("$ev").to_owned();
         let sender = user_id!("@mnt_io:matrix.org").to_owned();
         let body = "body".to_owned();
 
-        // Not capped.
-        let event = IndexableEvent::new(
-            event_id.clone(),
-            event_id.clone(),
-            sender.clone(),
-            Some(MilliSecondsSinceUnixEpoch(UInt::new(MAX_MILLISECONDS).unwrap())),
-            body.clone(),
-        );
-        assert_eq!(event.timestamp.unwrap().get(), UInt::new(MAX_MILLISECONDS).unwrap());
-
-        // Capped!
         let event = IndexableEvent::new(
             event_id.clone(),
             event_id,
             sender,
-            Some(MilliSecondsSinceUnixEpoch(UInt::new(MAX_MILLISECONDS + 42).unwrap())),
+            Some(MilliSecondsSinceUnixEpoch(UInt::new(151393755000000).unwrap())),
             body,
         );
-        assert_eq!(event.timestamp.unwrap().get(), UInt::new(MAX_MILLISECONDS).unwrap());
+        assert_eq!(u64::from(event.timestamp.unwrap().get()), 151393755000000);
     }
 
     #[test]

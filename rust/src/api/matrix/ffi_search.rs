@@ -1,8 +1,27 @@
 //! Stable FFI declarations expanded into the matrix namespace.
 macro_rules! declare_search_api {
     () => {
-        /// A lightweight message-search row. Full timeline events stay on the Rust
-        /// side; Flutter loads the surrounding timeline only after a result is tapped.
+        #[frb]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum MessageSearchKind {
+            Image,
+            Video,
+            Audio,
+            File,
+            Link,
+        }
+
+        /// Dates are UTC milliseconds: inclusive start, exclusive end.
+        #[frb]
+        #[derive(Clone, Debug, Default)]
+        pub struct MessageSearchFilters {
+            pub sender_id: Option<String>,
+            pub start_timestamp_ms: Option<i64>,
+            pub end_timestamp_ms: Option<i64>,
+            pub kind: Option<MessageSearchKind>,
+        }
+
+        /// Hydrated search metadata; previews do not require a separate timeline request.
         #[frb]
         #[derive(Clone, Debug)]
         pub struct MessageSearchResult {
@@ -16,6 +35,10 @@ macro_rules! declare_search_api {
             pub timestamp: String,
             pub is_dm: bool,
             pub is_edited: bool,
+            pub media: Option<ChatMessage>,
+            pub thumbnail_source_json: Option<String>,
+            pub thumbnail_size: Option<i32>,
+            pub links: Vec<String>,
         }
 
         #[frb]
@@ -45,6 +68,13 @@ macro_rules! declare_search_api {
             search_history::backfill_message_search(room_id).await
         }
 
+        #[frb]
+        pub async fn backfill_media_search(
+            room_id: Option<String>,
+        ) -> Result<MessageSearchBackfill, String> {
+            search_history::backfill_media_search(room_id).await
+        }
+
         /// Cooperatively stop the active search for this account and scope. A
         /// currently running Tantivy batch finishes, then the superseded request
         /// exits before scanning more batches or rooms.
@@ -53,7 +83,7 @@ macro_rules! declare_search_api {
             search_results::cancel_message_search(room_id).await
         }
 
-        /// Search text already present in the local encrypted index. Room history is
+        /// Search the local index, or cached events when a media category is selected. Room history is
         /// backfilled separately so this call never waits for an unbounded chain of
         /// homeserver pagination requests.
         #[frb]
@@ -63,8 +93,17 @@ macro_rules! declare_search_api {
             offset: u32,
             limit: u32,
             ignored_user_ids: Option<Vec<String>>,
+            filters: Option<MessageSearchFilters>,
         ) -> Result<MessageSearchPage, String> {
-            search_execution::search_messages(query, room_id, offset, limit, ignored_user_ids).await
+            search_execution::search_messages(
+                query,
+                room_id,
+                offset,
+                limit,
+                ignored_user_ids,
+                filters,
+            )
+            .await
         }
 
         /// Load a focused slice of the room timeline around one event.

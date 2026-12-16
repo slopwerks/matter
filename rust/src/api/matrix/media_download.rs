@@ -337,6 +337,31 @@ pub(super) async fn download_media_source_bytes(
     max_size_bytes: i32,
     expected_user_id: Option<String>,
 ) -> Result<Vec<u8>, String> {
+    download_media_source_bytes_impl(media_source_json, max_size_bytes, expected_user_id, None)
+        .await
+}
+
+pub(crate) async fn download_media_source_bytes_cancellable(
+    media_source_json: String,
+    max_size_bytes: i32,
+    expected_user_id: Option<String>,
+    transfer: &crate::api::media_transfer::MediaTransfer,
+) -> Result<Vec<u8>, String> {
+    download_media_source_bytes_impl(
+        media_source_json,
+        max_size_bytes,
+        expected_user_id,
+        Some(transfer.cancellation()),
+    )
+    .await
+}
+
+async fn download_media_source_bytes_impl(
+    media_source_json: String,
+    max_size_bytes: i32,
+    expected_user_id: Option<String>,
+    cancelled: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<Vec<u8>, String> {
     use futures_util::StreamExt;
 
     let client = get_client()
@@ -357,8 +382,16 @@ pub(super) async fn download_media_source_bytes(
         .ok_or_else(|| api_err("media", "No authenticated session.".to_string()))?;
     let http_client = client.http_client().clone();
     let mut diagnostics = RequestDiagnostics::new(url.clone());
+    let timeout_error = api_err(
+        "media",
+        format!(
+            "Media download timed out. Please retry. {} timeout_ms={}",
+            diagnostics.context(),
+            MEDIA_DOWNLOAD_TOTAL_TIMEOUT.as_millis(),
+        ),
+    );
     drop(client);
-    let content = tokio::time::timeout(MEDIA_DOWNLOAD_TOTAL_TIMEOUT, async {
+    let download = async {
         let response = http_client
             .get(url)
             .bearer_auth(session.tokens.access_token)
@@ -399,18 +432,25 @@ pub(super) async fn download_media_source_bytes(
             }
             matrix_sdk::ruma::events::room::MediaSource::Plain(_) => Ok(encrypted),
         }
+    };
+    tokio::pin!(download);
+    let deadline = tokio::time::Instant::now() + MEDIA_DOWNLOAD_TOTAL_TIMEOUT;
+    let content = tokio::time::timeout_at(deadline, async {
+        if let Some(mut cancelled) = cancelled {
+            tokio::select! {
+                biased;
+                _ = async {
+                    // Drop the watch::Ref before polling the download again.
+                    let _ = cancelled.wait_for(|value| *value).await;
+                } => Err(api_err("media", "Media transfer cancelled.".to_string())),
+                result = &mut download => result,
+            }
+        } else {
+            download.await
+        }
     })
     .await
-    .map_err(|_| {
-        api_err(
-            "media",
-            format!(
-                "Media download timed out. Please retry. {} timeout_ms={}",
-                diagnostics.context(),
-                MEDIA_DOWNLOAD_TOTAL_TIMEOUT.as_millis(),
-            ),
-        )
-    })??;
+    .map_err(|_| timeout_error)??;
     reacquire_media_client(&identity).await?;
     #[cfg(feature = "diagnostic-logging")]
     app_log(

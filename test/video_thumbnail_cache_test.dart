@@ -14,6 +14,7 @@ import 'package:matter/features/storage/storage_settings.dart';
 import 'package:matter/features/storage/storage_models.dart';
 import 'package:matter/providers/auth_provider.dart';
 import 'package:matter/providers/mutable_state.dart';
+import 'package:matter/src/rust/api/media_transfer.dart';
 import 'package:matter/src/rust/frb_generated.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -28,9 +29,10 @@ class _SessionCoverApi extends VideoCoverApi {
   int requests = 0;
 
   @override
-  Future<Uint8List> crateApiMatrixDownloadMediaSourceBytes({
+  Future<Uint8List> crateApiMediaTransferDownloadMediaSourceBytesCancellable({
+    required MediaTransfer transfer,
     required String mediaSourceJson,
-    int? maxSizeBytes,
+    required int maxSizeBytes,
     String? expectedUserId,
   }) async {
     if (++requests == 1) {
