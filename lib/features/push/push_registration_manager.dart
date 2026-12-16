@@ -42,7 +42,8 @@ class PushRegistrationManager {
   }) => _serialize(() async {
     gatewayUrl = gatewayUrl.trim();
     appId = appId.trim();
-    if (enabled) {
+    final sync = backend == PushBackend.sync;
+    if (enabled && !sync) {
       final error = validatePushGateway(gatewayUrl) ?? validatePushAppId(appId);
       if (error != null) throw ArgumentError(error);
       if (backend == PushBackend.web) {
@@ -67,7 +68,7 @@ class PushRegistrationManager {
     await _reconcile(
       userId,
       settings,
-      enabled ? await getToken(settings) : null,
+      enabled && !sync ? await getToken(settings) : null,
     );
   });
 
@@ -81,7 +82,7 @@ class PushRegistrationManager {
         final settings = await store.load(userId);
         await updateDeliveryState?.call(userId, settings);
         String? token;
-        if (settings.enabled) {
+        if (settings.enabled && settings.backend != PushBackend.sync) {
           final key = '${settings.backend.name}:${settings.vapidPublicKey}';
           token = tokens[key] ??= await getToken(settings);
         }
@@ -143,7 +144,7 @@ class PushRegistrationManager {
     String? token,
   ) async {
     PushRegistration? desired;
-    if (settings.enabled) {
+    if (settings.enabled && settings.backend != PushBackend.sync) {
       if (token == null || token.isEmpty) throw StateError('推送设备标识暂不可用，请重试');
       desired = PushRegistration(token: token, appId: settings.appId);
       if (!settings.registrations.any(desired.matches)) {

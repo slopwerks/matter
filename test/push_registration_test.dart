@@ -458,4 +458,74 @@ void main() {
       expect(await acceptsPushTarget(target), isFalse);
     },
   );
+
+  test('local sync needs no token, gateway or homeserver pusher', () async {
+    await manager.configure(
+      alice,
+      enabled: true,
+      gatewayUrl: '',
+      appId: '',
+      backend: PushBackend.sync,
+    );
+    final settings = await store.load(alice);
+    expect(settings.enabled, isTrue);
+    expect(settings.backend, PushBackend.sync);
+    expect(tokenRequests, 0);
+    expect(calls, isEmpty);
+    expect(deliveryEnabled[alice], isTrue);
+    // Refreshing a sync account must not ask for a token either.
+    await manager.refresh([alice]);
+    expect(tokenRequests, 0);
+    expect(calls, isEmpty);
+  });
+
+  test('switching from FCM to local sync removes the old pusher', () async {
+    await enable(alice);
+    expect(calls, ['register:$alice:moe.aks.matter:token-1']);
+    await manager.configure(
+      alice,
+      enabled: true,
+      gatewayUrl: '',
+      appId: '',
+      backend: PushBackend.sync,
+    );
+    expect(calls, [
+      'register:$alice:moe.aks.matter:token-1',
+      'delete:$alice:moe.aks.matter:token-1',
+    ]);
+    expect((await store.load(alice)).registrations, isEmpty);
+    expect(tokenRequests, 1);
+  });
+
+  test('local sync targets are accepted when the backend is sync', () async {
+    await manager.configure(
+      alice,
+      enabled: true,
+      gatewayUrl: '',
+      appId: '',
+      backend: PushBackend.sync,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'multi_sessions',
+      jsonEncode([
+        {'user_id': alice},
+      ]),
+    );
+    const target = PushTarget(
+      userId: alice,
+      roomId: '!room:example.org',
+      eventId: r'$event',
+      registrationId: localSyncRegistrationId,
+    );
+    expect(await acceptsPushTarget(target), isTrue);
+    await manager.configure(
+      alice,
+      enabled: false,
+      gatewayUrl: '',
+      appId: '',
+      backend: PushBackend.sync,
+    );
+    expect(await acceptsPushTarget(target), isFalse);
+  });
 }

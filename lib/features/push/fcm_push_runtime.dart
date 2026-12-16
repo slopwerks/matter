@@ -172,7 +172,10 @@ Future<bool> acceptsPushTarget(PushTarget target) =>
 
 Future<bool> _acceptsPushAccount(String userId, String registrationId) async {
   final settings = await PushSettingsStore().load(userId);
-  if (!settings.enabled || settings.registrationId != registrationId) {
+  final registrationMatches = settings.backend == PushBackend.sync
+      ? registrationId == localSyncRegistrationId
+      : settings.registrationId == registrationId;
+  if (!settings.enabled || !registrationMatches) {
     return false;
   }
   final prefs = await SharedPreferences.getInstance();

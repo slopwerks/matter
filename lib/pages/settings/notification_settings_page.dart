@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/push/fcm_push_runtime.dart';
+import '../../features/push/local_sync_service.dart';
 import '../../features/push/firebase_client_config.dart';
 import '../../features/push/notification_preferences.dart';
 import '../../features/push/push_providers.dart';
@@ -281,7 +284,7 @@ class _NotificationSettingsPageState
   }
 
   Future<void> _savePush(bool enabled) async {
-    if (enabled) {
+    if (enabled && _backend != PushBackend.sync) {
       final error =
           validatePushGateway(_gateway.text) ??
           validatePushAppId(_appId.text) ??
@@ -309,6 +312,7 @@ class _NotificationSettingsPageState
         backend: _backend,
         vapidPublicKey: _vapid.text,
       );
+      unawaited(LocalSyncService.reconcileForLifecycle());
       if (mounted) {
         ref
             .read(pushRegistrationErrorProvider.notifier)
@@ -671,6 +675,7 @@ class _NotificationSettingsPageState
     final project = firebase?.asData?.value;
     final configured =
         _backend == PushBackend.web ||
+        _backend == PushBackend.sync ||
         (project != null && !fcmPushRuntime.configurationChanged);
     final error =
         _pushError ?? ref.watch(pushRegistrationErrorProvider)[widget.userId];
@@ -718,6 +723,11 @@ class _NotificationSettingsPageState
                       enabled: supportsPushBackend(PushBackend.web),
                       child: const Text('浏览器 · Web Push'),
                     ),
+                    DropdownMenuItem(
+                      value: PushBackend.sync,
+                      enabled: supportsPushBackend(PushBackend.sync),
+                      child: const Text('本机同步 · 无需网关'),
+                    ),
                   ],
                   onChanged: _busy
                       ? null
@@ -727,34 +737,42 @@ class _NotificationSettingsPageState
                           }
                         },
                 ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  key: const PageStorageKey('notification-gateway-url'),
-                  controller: _gateway,
-                  enabled: !_busy,
-                  autocorrect: false,
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: '推送网关 URL',
-                    hintText: 'https://你的网关/_matrix/push/v1/notify',
-                    helperText: '须为 HTTPS 地址',
-                    border: OutlineInputBorder(),
+                if (_backend == PushBackend.sync) ...[
+                  const SizedBox(height: 16),
+                  const _InlineMessage(
+                    text:
+                        '本机同步由应用自身的 Matrix 连接接收消息：无需 Firebase 项目、网关或推送令牌。应用退到后台时会启动前台服务保持连接，可能比 FCM 更耗电，系统也可能在长时间后台后停止它。',
                   ),
-                  validator: (value) => validatePushGateway(value ?? ''),
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  key: const PageStorageKey('notification-app-id'),
-                  controller: _appId,
-                  enabled: !_busy,
-                  autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: '应用 ID',
-                    helperText: '须与网关中的应用 ID 一致',
-                    border: OutlineInputBorder(),
+                ] else ...[
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    key: const PageStorageKey('notification-gateway-url'),
+                    controller: _gateway,
+                    enabled: !_busy,
+                    autocorrect: false,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      labelText: '推送网关 URL',
+                      hintText: 'https://你的网关/_matrix/push/v1/notify',
+                      helperText: '须为 HTTPS 地址',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) => validatePushGateway(value ?? ''),
                   ),
-                  validator: (value) => validatePushAppId(value ?? ''),
-                ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    key: const PageStorageKey('notification-app-id'),
+                    controller: _appId,
+                    enabled: !_busy,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: '应用 ID',
+                      helperText: '须与网关中的应用 ID 一致',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) => validatePushAppId(value ?? ''),
+                  ),
+                ],
                 if (_backend == PushBackend.web) ...[
                   const SizedBox(height: 16),
                   TextFormField(
@@ -773,7 +791,7 @@ class _NotificationSettingsPageState
                     text: '浏览器须支持 Web Push，站点须使用 HTTPS；网关须支持 Web Push/VAPID，并保留账号路由数据。',
                   ),
                 ],
-                if (fcmPushSupported) ...[
+                if (fcmPushSupported && _backend != PushBackend.sync) ...[
                   const SizedBox(height: 16),
                   Text(
                     project != null

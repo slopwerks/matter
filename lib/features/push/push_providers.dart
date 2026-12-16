@@ -11,6 +11,7 @@ import '../../src/rust/api/matrix.dart' as rust;
 import '../../src/rust/api/matrix/push.dart' as push;
 import 'fcm_push_runtime.dart';
 import 'firebase_client_config.dart';
+import 'local_sync_service.dart';
 import 'push_avatar.dart';
 import 'push_room_directory.dart';
 import 'push_runtime.dart';
@@ -220,6 +221,9 @@ final pushLifecycleProvider = Provider<void>((ref) {
     } catch (error) {
       debugPrint('Push registration refresh failed: ${error.runtimeType}');
     }
+    // Account switches and removals change which accounts want the local
+    // sync channel, so keep the background service in step with them.
+    unawaited(LocalSyncService.reconcileForLifecycle());
   }
 
   ref.listen(sessionReadyProvider, (_, ready) {

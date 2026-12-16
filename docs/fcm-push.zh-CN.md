@@ -2,7 +2,7 @@
 
 [English](fcm-push.md)
 
-Matter 默认关闭推送，不预置推送网关或 Firebase 项目。接入方式按平台区分：浏览器使用 Web Push/VAPID，Android 使用 FCM。设置页同时显示两种方式，但只允许选择当前平台支持的一种。ntfy、直接 APNs、iOS 和桌面推送尚未实现。
+Matter 默认关闭推送，不预置推送网关或 Firebase 项目。接入方式按平台区分：浏览器使用 Web Push/VAPID，Android 可使用 FCM 或本机同步（不依赖网关，由应用自身的 Matrix 连接投递通知）。设置页显示全部方式，但只允许选择当前平台支持的一种。ntfy、直接 APNs、iOS 和桌面推送尚未实现。
 
 ## 账号通知偏好
 
@@ -61,6 +61,12 @@ flutter build web --dart-define-from-file=.env.push-client.json
 
 客户端配置和 VAPID 公钥会进入构建产物。Firebase 服务账号凭据和 VAPID 私钥只能保存在网关端，不能加入客户端或 Git。
 
+## 本机同步（Android）
+
+Android 也可以不依赖 FCM、Firebase 项目或网关接收通知。在“推送服务与网关”中选择“本机同步 · 无需网关”并启用：Matter 会在应用运行期间根据自身的 Matrix 同步生成通知，并在退到后台时启动前台数据同步服务，让 Android 保留进程。应用回到前台后服务停止。长时间后台仍可能被系统终止（Android 15 将数据同步服务限制为每 24 小时六小时），因此本机同步更适合无法或不希望部署推送网关的用户，耗电也高于 FCM。
+
+通知只为所属账号生成，并沿用账号通知偏好、房间免打扰、当前是否打开该房间以及已读状态。标题为房间名，正文为“发送者: 消息”，加密消息显示通用提示。点击通知会切换到所属账号并打开对应房间和事件；打开或读出该房间会清除其通知。选择该通道时不会导入 Firebase 项目、不会请求 FCM 令牌，也不会为该账号在 Homeserver 注册 pusher；切回 FCM 时会注册新的 pusher 并清理本地记录。
+
 ## 网关
 
 Homeserver 向 `MATTER_PUSH_GATEWAY` 发出标准 Matrix HTTP 推送请求。该地址须为 Homeserver 可访问的 HTTPS URL，路径以 `/_matrix/push/v1/notify` 结尾；`127.0.0.1` 不是远端 Homeserver 可用的地址。
@@ -82,11 +88,11 @@ FCM 网关应发送高优先级的 **data message**，不要添加 FCM 的 `noti
 
 Web 网关须支持 Web Push/VAPID。客户端在 Matrix pusher 的 `data` 中传递 `endpoint`、`p256dh` 和 `auth`，`pushkey` 使用订阅的 `p256dh`。请确认所用 Sygnal 版本或其他网关支持该模式；FCM 应用项不能接收浏览器订阅。
 
-两种方式都使用 Matrix 默认推送格式，Homeserver 会把非加密事件的内容交给网关。网关须将 `data.default_payload` 中的 `user_id`、`registration_id` 与 `room_id`、`event_id` 一同送达客户端，并保留事件的 `type`、`sender_display_name`、`room_name` 和消息正文，否则通知无法说明是谁在哪个房间发了什么。FCM 支持 JSON 字符串形式的 `content`，也支持 Sygnal HTTP v1 转发的展开字段 `content_body`；有效的 `content.body` 优先。Web 的 `content` 可使用 JSON 对象或 JSON 字符串。浏览器 worker 接受这些字段组成的 JSON 对象，或位于 `notification` 内的对象。不保留账号路由数据的 Web 网关需要调整转发，否则通知会被拒绝。旧的 `event_id_only` 注册会在账号就绪或应用恢复前台时的注册刷新中更新。
+Web 与 FCM 两种方式都使用 Matrix 默认推送格式，Homeserver 会把非加密事件的内容交给网关。网关须将 `data.default_payload` 中的 `user_id`、`registration_id` 与 `room_id`、`event_id` 一同送达客户端，并保留事件的 `type`、`sender_display_name`、`room_name` 和消息正文，否则通知无法说明是谁在哪个房间发了什么。FCM 支持 JSON 字符串形式的 `content`，也支持 Sygnal HTTP v1 转发的展开字段 `content_body`；有效的 `content.body` 优先。Web 的 `content` 可使用 JSON 对象或 JSON 字符串。浏览器 worker 接受这些字段组成的 JSON 对象，或位于 `notification` 内的对象。不保留账号路由数据的 Web 网关需要调整转发，否则通知会被拒绝。旧的 `event_id_only` 注册会在账号就绪或应用恢复前台时的注册刷新中更新。
 
 ## 用户设置与生命周期
 
-在“设置 → 通知”中展开底部的“推送服务与网关”，选择当前平台的接入方式。Android 用户可导入自己的 `google-services.json`，填写网关 URL 和应用 ID 后启用；构建已有预填配置时也可直接使用或修改。未配置 Firebase 的安装会提示导入文件，不要求另行编译。浏览器用户需填写网关、Web 应用 ID 和 VAPID 公钥。Android 需要 Google Play 服务；Web 需要 HTTPS 和支持 PushManager、Service Worker 的浏览器。
+在“设置 → 通知”中展开底部的“推送服务与网关”，选择当前平台的接入方式（Android 提供 FCM 与本机同步，浏览器提供 Web Push）。Android 用户可导入自己的 `google-services.json`，填写网关 URL 和应用 ID 后启用；构建已有预填配置时也可直接使用或修改。未配置 Firebase 的安装会提示导入文件，不要求另行编译。浏览器用户需填写网关、Web 应用 ID 和 VAPID 公钥。Android 需要 Google Play 服务；Web 需要 HTTPS 和支持 PushManager、Service Worker 的浏览器。
 
 浏览器的推送 worker 使用单独作用域，不替换 Flutter 的应用 worker。关闭某个账号只注销该账号的 pusher，浏览器订阅保留给其他账号使用。同一站点订阅只能使用一把 VAPID 公钥；发现不同公钥时报错，不会取消其他账号仍在使用的订阅。更换公钥需先关闭所有账号推送，再清除原有浏览器订阅。
 
@@ -110,7 +116,7 @@ Android 收到推送后使用账号已保存的会话核实已读状态：通过
 
 ```sh
 flutter analyze
-flutter test test/push_notification_actions_test.dart test/push_notification_runtime_test.dart test/firebase_client_config_test.dart test/push_registration_test.dart test/notification_settings_page_test.dart test/settings_account_switch_test.dart test/auth_provider_test.dart test/account_cache_regression_test.dart
+flutter test test/push_notification_actions_test.dart test/push_notification_runtime_test.dart test/firebase_client_config_test.dart test/push_registration_test.dart test/push_settings_test.dart test/notification_settings_page_test.dart test/settings_account_switch_test.dart test/auth_provider_test.dart test/account_cache_regression_test.dart
 flutter test --platform chrome test/push_registration_test.dart
 node --test test/web_push_worker_test.mjs
 cd rust
@@ -121,3 +127,5 @@ cargo test --locked api::matrix::notifications::tests
 ```
 
 完整投递仍需设备与已部署网关联调。先用未预填 Firebase 的 APK 导入项目 A 的 JSON，强行停止后重开，验证前台、后台和进程回收后的通知。再导入项目 B，确认项目 A 的所有旧 pusher 已注销、重开后使用项目 B 的令牌、项目 A 的延迟推送被拒绝。之后检查停用时既不请求权限也不获取令牌，检查两个账号各自的 HTTP pusher、URL、应用 ID 和默认推送格式。用另一个客户端验证有焦点时不弹通知、失去焦点和后台时显示通知、进程回收后的消息与通知点击，以及打开房间、手动标记已读后的通知撤销和其他设备已读同步后的撤销。最后验证加密房间、非当前账号、静音房间、离线停用重试、账号移除和令牌轮换。浏览器模块的自动检查不替代与真实 Web 客户端和真实浏览器推送服务的完整联调。
+
+本机同步还需要真机验证。为一个账号启用后，分别在应用聚焦于其他房间、退到后台、以及在最近任务中划掉之后发送消息，确认通知出现，点击后切换到对应账号并打开房间和事件，打开或读出房间会清除通知；再把该账号切回 FCM，确认本地记录被清理且没有遗留 pusher。同时确认应用回到前台后前台服务停止，以及未配置 Firebase 的设备也能启用本机同步。

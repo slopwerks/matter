@@ -85,6 +85,7 @@ dependencies:
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
   flutter_local_notifications: ^23.0.4
+  flutter_foreground_task: ^11.0.3
   jni: ^1.2.1
   jni_flutter: ^1.1.0
   dynamic_color: ^2.1.0

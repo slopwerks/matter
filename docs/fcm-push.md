@@ -2,7 +2,7 @@
 
 [中文文档](fcm-push.zh-CN.md)
 
-Push is disabled by default. Matter ships no push gateway and no Firebase project. The two transport paths are Web Push with VAPID in browsers and FCM on Android. The settings page shows both and permits only the one supported by the current platform. ntfy, direct APNs, iOS and desktop push are not implemented yet.
+Push is disabled by default. Matter ships no push gateway and no Firebase project. The transport paths are Web Push with VAPID in browsers, FCM on Android, and Android local sync, which delivers notifications from the app's own Matrix connection without a gateway. The settings page shows both and permits only the one supported by the current platform. ntfy, direct APNs, iOS and desktop push are not implemented yet.
 
 ## Account notification preferences
 
@@ -61,6 +61,12 @@ flutter build web --dart-define-from-file=.env.push-client.json
 
 Client config and the VAPID public key end up in the build output. Firebase service-account credentials and the VAPID private key belong on the gateway only, and must not be added to a client or to Git.
 
+## Local sync on Android
+
+Android can also receive notifications without FCM, a Firebase project or a gateway. Select "Local sync · no gateway" under "Push service and gateway" and enable it. Matter then posts notifications from its own Matrix sync while the app runs, and starts a foreground data-sync service when it moves to the background so Android keeps the process alive. The service stops when the app returns to the foreground. Android may still stop a long background session (Android 15 limits data-sync services to six hours per 24 hours), so local sync is a battery-costlier fallback for users who cannot or do not want to run a push gateway.
+
+Notifications are posted only for the account that owns them, and honour account notification preferences, room mute, whether the room is open, and read state. The title is the room name; the body is `sender: message`, and encrypted messages show a generic prompt. Tapping a notification switches to the owning account and opens the room and event; opening or reading the room dismisses its notification. While this channel is selected, no Firebase project is imported, no FCM token is requested, and no homeserver pusher is registered for that account. Switching back to FCM registers a new pusher and removes the local records.
+
 ## Gateway
 
 The homeserver sends a standard Matrix HTTP push request to `MATTER_PUSH_GATEWAY`. The address must be an HTTPS URL reachable from the homeserver, with a path ending in `/_matrix/push/v1/notify`; `127.0.0.1` is not an address a remote homeserver can use.
@@ -82,11 +88,11 @@ An FCM gateway should send a high-priority **data message** and add no FCM `noti
 
 A Web gateway must support Web Push/VAPID. The client passes `endpoint`, `p256dh` and `auth` in the Matrix pusher `data`, and uses the subscription `p256dh` as `pushkey`. Confirm that the Sygnal version in use or another gateway supports this mode; an FCM app entry cannot receive a browser subscription.
 
-Both paths use the Matrix default push format, and the homeserver hands the content of unencrypted events to the gateway. The gateway must deliver `user_id` and `registration_id` from `data.default_payload` together with `room_id` and `event_id`, and must preserve the event `type`, `sender_display_name`, `room_name` and message body, otherwise the notification cannot say who wrote what. FCM accepts JSON-encoded `content` or the flattened `content_body` field sent by Sygnal's HTTP v1 transport; a usable `content.body` takes precedence. Web accepts `content` as a JSON object or a JSON string. The browser worker accepts these fields as a JSON object or inside `notification`. A Web gateway that does not preserve the account routing data needs to adjust its forwarding, or notifications are rejected. Old `event_id_only` registrations are updated by the registration refresh when the account becomes ready or the app returns to the foreground.
+The Web and FCM paths use the Matrix default push format, and the homeserver hands the content of unencrypted events to the gateway. The gateway must deliver `user_id` and `registration_id` from `data.default_payload` together with `room_id` and `event_id`, and must preserve the event `type`, `sender_display_name`, `room_name` and message body, otherwise the notification cannot say who wrote what. FCM accepts JSON-encoded `content` or the flattened `content_body` field sent by Sygnal's HTTP v1 transport; a usable `content.body` takes precedence. Web accepts `content` as a JSON object or a JSON string. The browser worker accepts these fields as a JSON object or inside `notification`. A Web gateway that does not preserve the account routing data needs to adjust its forwarding, or notifications are rejected. Old `event_id_only` registrations are updated by the registration refresh when the account becomes ready or the app returns to the foreground.
 
 ## User settings and lifecycle
 
-In Settings → Notifications, expand "Push service and gateway" at the bottom and select the transport path for the current platform. Android users can import their own `google-services.json` and fill in the gateway URL and app ID to enable push; a build that already has a prefill config can be used as is or edited. An install without Firebase config prompts for a file import and requires no rebuild. Browser users fill in the gateway, the Web app ID and the VAPID public key. Android needs Google Play services; Web needs HTTPS and a browser supporting PushManager and Service Worker.
+In Settings → Notifications, expand "Push service and gateway" at the bottom and select the transport path for the current platform. Android offers FCM and local sync; browsers offer Web Push. Android users can import their own `google-services.json` and fill in the gateway URL and app ID to enable push; a build that already has a prefill config can be used as is or edited. An install without Firebase config prompts for a file import and requires no rebuild. Browser users fill in the gateway, the Web app ID and the VAPID public key. Android needs Google Play services; Web needs HTTPS and a browser supporting PushManager and Service Worker.
 
 The browser push worker uses its own scope and does not replace Flutter's app worker. Disabling one account unregisters only that account's pusher and keeps the browser subscription for other accounts. One site subscription can use only one VAPID public key; on a mismatch an error is reported, and a subscription still used by other accounts is not cancelled. Changing the key requires disabling push for every account first and then clearing the existing browser subscription.
 
@@ -110,7 +116,7 @@ Opening a room or marking it read manually dismisses the messages that the accou
 
 ```sh
 flutter analyze
-flutter test test/push_notification_actions_test.dart test/push_notification_runtime_test.dart test/firebase_client_config_test.dart test/push_registration_test.dart test/notification_settings_page_test.dart test/settings_account_switch_test.dart test/auth_provider_test.dart test/account_cache_regression_test.dart
+flutter test test/push_notification_actions_test.dart test/push_notification_runtime_test.dart test/firebase_client_config_test.dart test/push_registration_test.dart test/push_settings_test.dart test/notification_settings_page_test.dart test/settings_account_switch_test.dart test/auth_provider_test.dart test/account_cache_regression_test.dart
 flutter test --platform chrome test/push_registration_test.dart
 node --test test/web_push_worker_test.mjs
 cd rust
@@ -121,3 +127,5 @@ cargo test --locked api::matrix::notifications::tests
 ```
 
 Complete delivery still requires joint testing with a device and a deployed gateway. First import project A's JSON into an APK without Firebase prefill, force-stop and reopen, and verify notifications in the foreground, in the background and after process death. Then import project B and confirm that all old pushers of project A are unregistered, that a reopen uses project B's token, and that a delayed push from project A is rejected. Afterwards verify that a disabled account requests neither permission nor a token, and check each account's HTTP pusher, URL, app ID and default push format. Use another client to verify that no notification appears while focused, that notifications appear without focus and in the background, and messages after process death, notification taps, dismissal after opening a room and manual read marking, and dismissal after a synced read on another device. Finally verify encrypted rooms, a non-current account, a muted room, offline disable retries, account removal and token rotation. The automated browser checks do not replace joint testing with a real Web client and a real browser push service.
+
+Local sync needs its own device pass. Enable it for one account, then send messages with the app focused on another room, in the background, and after swiping the task away. Confirm that notifications appear, that tapping opens the account, room and event, that opening or reading the room dismisses them, and that switching the account back to FCM removes the local records without leaving a stale pusher. Also confirm that the foreground service stops once the app returns to the foreground, and that a device with no Firebase config can enable local sync.
