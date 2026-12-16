@@ -82,12 +82,58 @@ fn manually_built_image_and_video_content_preserves_attachment_metadata() {
         UInt::new(1080),
         Some(std::time::Duration::from_millis(1500)),
         MediaSource::Plain(mxc_uri()),
+        Some((
+            MediaSource::Plain(OwnedMxcUri::from("mxc://example.org/cover")),
+            matrix_sdk::ruma::events::room::ThumbnailInfo::new(),
+        )),
     );
     let video_json = serde_json::to_value(video).unwrap();
     assert_eq!(video_json["msgtype"], "m.video");
     assert_eq!(video_json["url"], "mxc://example.org/media");
     assert_eq!(video_json["info"]["mimetype"], "video/mp4");
     assert_eq!(video_json["info"]["duration"], 1500);
+    assert_eq!(
+        video_json["info"]["thumbnail_url"],
+        "mxc://example.org/cover"
+    );
+}
+
+#[test]
+fn video_cover_source_preserves_plain_and_encrypted_metadata() {
+    use crate::api::matrix::sdk_timeline::video_thumbnail_source;
+    use matrix_sdk::ruma::events::room::message::VideoMessageEventContent;
+
+    let plain = serde_json::json!({
+        "body": "clip.mp4", "url": "mxc://example.org/video",
+        "info": { "thumbnail_url": "mxc://example.org/cover" }
+    });
+    let video: VideoMessageEventContent = serde_json::from_value(plain).unwrap();
+    let source: MediaSource =
+        serde_json::from_str(&video_thumbnail_source(&video).unwrap()).unwrap();
+    assert!(
+        matches!(source, MediaSource::Plain(ref url) if url.as_str() == "mxc://example.org/cover")
+    );
+
+    let encrypted = serde_json::json!({
+        "url": "mxc://example.org/encrypted-cover",
+        "key": {"kty": "oct", "key_ops": ["encrypt", "decrypt"], "alg": "A256CTR",
+                "k": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ext": true},
+        "iv": "AAAAAAAAAAAAAAAAAAAAAA",
+        "hashes": {"sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}, "v": "v2"
+    });
+    let video: VideoMessageEventContent = serde_json::from_value(serde_json::json!({
+        "body": "clip.mp4", "url": "mxc://example.org/video",
+        "info": {"thumbnail_file": encrypted}
+    }))
+    .unwrap();
+    let source = video_thumbnail_source(&video).unwrap();
+    assert!(matches!(
+        serde_json::from_str::<MediaSource>(&source).unwrap(),
+        MediaSource::Encrypted(_)
+    ));
+    assert!(source.contains("hashes"));
+    let video = VideoMessageEventContent::new("clip.mp4".to_owned(), MediaSource::Plain(mxc_uri()));
+    assert!(video_thumbnail_source(&video).is_none());
 }
 
 #[test]

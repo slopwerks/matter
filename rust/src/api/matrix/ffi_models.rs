@@ -422,6 +422,8 @@ macro_rules! declare_models_api {
             pub image_url: Option<String>,
             /// Serialized Matrix MediaSource. Required to download encrypted media.
             pub media_source_json: Option<String>,
+            /// Serialized video cover MediaSource, independently encrypted when needed.
+            pub thumbnail_source_json: Option<String>,
             pub image_width: Option<i32>,
             pub image_height: Option<i32>,
             /// Original filename for media attachments.
@@ -449,6 +451,15 @@ macro_rules! declare_models_api {
             pub readers: Vec<MessageReader>,
             /// Total joined member count of the room (including the current user).
             pub total_members: i32,
+        }
+
+        /// Small video cover extracted before sending; encrypted like its video.
+        #[frb]
+        #[derive(Clone, Debug)]
+        pub struct VideoMessageThumbnail {
+            pub data: Vec<u8>,
+            pub width: Option<i32>,
+            pub height: Option<i32>,
         }
 
         /// Result of a registration or login attempt

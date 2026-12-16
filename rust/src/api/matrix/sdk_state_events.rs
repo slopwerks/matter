@@ -26,6 +26,7 @@ pub(in crate::api::matrix) fn event_chat_message(
         msg_type: MessageType::Event,
         image_url: None,
         media_source_json: None,
+        thumbnail_source_json: None,
         image_width: None,
         image_height: None,
         filename: None,

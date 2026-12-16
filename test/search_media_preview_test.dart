@@ -40,6 +40,7 @@ class _PreviewApi implements RustLibApi {
     required MediaTransfer transfer,
     required String mediaSourceJson,
     required int maxSizeBytes,
+    String? expectedUserId,
   }) async {
     thumbnailSources.add(mediaSourceJson);
     expect(maxSizeBytes, lessThanOrEqualTo(2 * 1024 * 1024));

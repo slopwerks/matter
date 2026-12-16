@@ -168,6 +168,13 @@ pub(in crate::api::matrix) fn message_to_chat_message(
             result.caption_formatted_body = caption_formatted_body;
             result.image_url = image_url;
             result.media_source_json = serde_json::to_string(&video.source).ok();
+            result.thumbnail_source_json = video_thumbnail_source(video);
+            result.filename = Some(video.filename().to_owned());
+            result.file_size = video
+                .info
+                .as_deref()
+                .and_then(|info| uint_to_i32(info.size));
+            result.mime_type = video.info.as_deref().and_then(|info| info.mimetype.clone());
             result.image_width = image_width;
             result.image_height = image_height;
             result.duration_ms =
@@ -274,6 +281,13 @@ pub(in crate::api::matrix) fn message_to_chat_message(
     Some(result)
 }
 
+pub(in crate::api::matrix) fn video_thumbnail_source(
+    video: &matrix_sdk::ruma::events::room::message::VideoMessageEventContent,
+) -> Option<String> {
+    let source = video.info.as_deref()?.thumbnail_source.as_ref()?;
+    serde_json::to_string(source).ok()
+}
+
 pub(in crate::api::matrix) fn media_duration_ms(
     duration: Option<std::time::Duration>,
 ) -> Option<i32> {
@@ -314,6 +328,7 @@ pub(in crate::api::matrix) fn base_message(
         msg_type,
         image_url: None,
         media_source_json: None,
+        thumbnail_source_json: None,
         image_width: None,
         image_height: None,
         filename: None,

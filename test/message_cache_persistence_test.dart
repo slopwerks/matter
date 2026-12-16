@@ -10,22 +10,24 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  ChatMessage message(String id, String timestamp) => ChatMessage(
-    id: id,
-    senderId: '@alice:example.org',
-    senderName: 'Alice',
-    content: id,
-    mentionedUserIds: const [],
-    mentionsRoom: false,
-    timestamp: timestamp,
-    isMe: false,
-    msgType: MessageType.text,
-    isEdited: false,
-    editHistory: const [],
-    reactions: const [],
-    readers: const [],
-    totalMembers: 2,
-  );
+  ChatMessage message(String id, String timestamp, {String? thumbnail}) =>
+      ChatMessage(
+        thumbnailSourceJson: thumbnail,
+        id: id,
+        senderId: '@alice:example.org',
+        senderName: 'Alice',
+        content: id,
+        mentionedUserIds: const [],
+        mentionsRoom: false,
+        timestamp: timestamp,
+        isMe: false,
+        msgType: MessageType.text,
+        isEdited: false,
+        editHistory: const [],
+        reactions: const [],
+        readers: const [],
+        totalMembers: 2,
+      );
 
   test(
     'declared media duration survives cache, copy, and message reconciliation',
@@ -99,6 +101,25 @@ void main() {
           );
 
       expect(messages.map((item) => item.id), [r'$remote-b', r'$remote-a']);
+    },
+  );
+
+  test(
+    'video cover survives disk serialization and optimistic ID replacement',
+    () {
+      const cover = '{"file":{"url":"mxc://example.org/cover"}}';
+      final original = message('local', '123', thumbnail: cover);
+      final restored = chatMessageFromMap(chatMessageToMap(original));
+      expect(restored.thumbnailSourceJson, cover);
+      expect(
+        copyLocalOutgoingMessageWithId(
+          LocalOutgoingMessage(message: original),
+          'remote',
+        ).message.thumbnailSourceJson,
+        cover,
+      );
+      final legacy = chatMessageToMap(original)..remove('thumbnailSourceJson');
+      expect(chatMessageFromMap(legacy).thumbnailSourceJson, isNull);
     },
   );
 

@@ -66,7 +66,7 @@ Future<void> restoreStorageAttribution({
   final images = <CacheManager, Map<String, _Reference>>{};
   for (final room in rooms.entries) {
     for (final message in room.value) {
-      final kind = switch (message.msgType) {
+      final messageKind = switch (message.msgType) {
         MessageType.image || MessageType.sticker => StorageKind.image,
         MessageType.video => StorageKind.video,
         MessageType.file =>
@@ -79,78 +79,86 @@ Future<void> restoreStorageAttribution({
               : StorageKind.document,
         _ => null,
       };
-      if (kind == null) continue;
-      final key = message.mediaSourceJson ?? message.imageUrl;
-      if (key == null || key.isEmpty) continue;
-      final reference = _Reference(kind, message.filename);
-      final owner = StorageOwner(account, room.key);
-      reference.owners[owner.key] = owner;
-      (managed[key] ??= _Reference(kind, message.filename)).add(reference);
-      var source = message.imageUrl;
-      dynamic decoded;
-      if (message.mediaSourceJson != null) {
-        try {
-          decoded = jsonDecode(message.mediaSourceJson!);
-          if (decoded is String) source = decoded;
-          if (decoded is Map && decoded['url'] is String) {
-            source = decoded['url'] as String;
-          }
-        } on FormatException {
-          continue;
-        }
-      }
-      final encrypted = decoded is Map && decoded.containsKey('file');
-      // Plain MXC keys also existed before media-source JSON was available.
-      if (!encrypted && source != null) {
-        (managed[source] ??= _Reference(kind, message.filename)).add(reference);
-      }
-      if (kind == StorageKind.audio && (encrypted || source != null)) {
-        final audioKey = sha256
-            .convert(
-              utf8.encode(
-                jsonEncode([
-                  encrypted ? 'encrypted' : 'plain',
-                  encrypted ? decoded : source,
-                ]),
-              ),
-            )
-            .toString();
-        (audio[audioKey] ??= _Reference(kind, message.filename)).add(reference);
-      }
-      if (kind != StorageKind.image || encrypted || source == null) continue;
-      (imageSources[source] ??= _Reference(
-        kind,
-        message.filename,
-      )).add(reference);
-      final urls = <String>{
-        if (source.startsWith('https://') || source.startsWith('http://'))
-          source,
-        for (final entry in resolutions.entries)
-          if (entry.key == source ||
-              (entry.key.startsWith('$source|') &&
-                  RegExp(r'^\|(?:original|\d+x\d+)$')
-                      .hasMatch(entry.key.substring(source.length))))
-            entry.value,
-      };
-      for (final url in urls) {
-        final cacheKey = authenticatedMediaCacheKey(
-          url: url,
-          userId: userId,
-          homeserver: homeserver,
-        );
-        final manager =
-            authenticatedMediaCacheManager(
-              url: url,
-              userId: userId,
-              homeserver: homeserver,
-            ) ??
-            CachedNetworkImageProvider.defaultCacheManager;
-        if (manager is! CacheManager) continue;
-        final keys = images.putIfAbsent(manager, () => {});
-        (keys[cacheKey ?? url] ??= _Reference(
-          kind,
+      if (messageKind == null) continue;
+      final cover = message.thumbnailSourceJson;
+      for (final (mediaSourceJson, imageUrl, kind, filename) in [
+        (
+          message.mediaSourceJson,
+          message.imageUrl,
+          messageKind,
           message.filename,
-        )).add(reference);
+        ),
+        if (message.msgType == MessageType.video &&
+            cover != null &&
+            cover.isNotEmpty)
+          (cover, null, StorageKind.image, 'video-cover.img'),
+      ]) {
+        final key = mediaSourceJson ?? imageUrl;
+        if (key == null || key.isEmpty) continue;
+        final reference = _Reference(kind, filename);
+        final owner = StorageOwner(account, room.key);
+        reference.owners[owner.key] = owner;
+        (managed[key] ??= _Reference(kind, filename)).add(reference);
+        var source = imageUrl;
+        dynamic decoded;
+        if (mediaSourceJson != null) {
+          try {
+            decoded = jsonDecode(mediaSourceJson);
+            if (decoded is String) source = decoded;
+            if (decoded is Map && decoded['url'] is String) {
+              source = decoded['url'] as String;
+            }
+          } on FormatException {
+            continue;
+          }
+        }
+        final encrypted = decoded is Map && decoded.containsKey('file');
+        // Plain MXC keys also existed before media-source JSON was available.
+        if (!encrypted && source != null) {
+          (managed[source] ??= _Reference(kind, filename)).add(reference);
+        }
+        if (kind == StorageKind.audio && (encrypted || source != null)) {
+          final audioKey = sha256
+              .convert(
+                utf8.encode(
+                  jsonEncode([
+                    encrypted ? 'encrypted' : 'plain',
+                    encrypted ? decoded : source,
+                  ]),
+                ),
+              )
+              .toString();
+          (audio[audioKey] ??= _Reference(kind, filename)).add(reference);
+        }
+        if (kind != StorageKind.image || encrypted || source == null) continue;
+        (imageSources[source] ??= _Reference(kind, filename)).add(reference);
+        final urls = <String>{
+          if (source.startsWith('https://') || source.startsWith('http://'))
+            source,
+          for (final entry in resolutions.entries)
+            if (entry.key == source ||
+                (entry.key.startsWith('$source|') &&
+                    RegExp(r'^\|(?:original|\d+x\d+)$')
+                        .hasMatch(entry.key.substring(source.length))))
+              entry.value,
+        };
+        for (final url in urls) {
+          final cacheKey = authenticatedMediaCacheKey(
+            url: url,
+            userId: userId,
+            homeserver: homeserver,
+          );
+          final manager =
+              authenticatedMediaCacheManager(
+                url: url,
+                userId: userId,
+                homeserver: homeserver,
+              ) ??
+              CachedNetworkImageProvider.defaultCacheManager;
+          if (manager is! CacheManager) continue;
+          final keys = images.putIfAbsent(manager, () => {});
+          (keys[cacheKey ?? url] ??= _Reference(kind, filename)).add(reference);
+        }
       }
     }
   }

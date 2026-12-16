@@ -1330,6 +1330,7 @@ bool chatMessageContentEquals(rust.ChatMessage a, rust.ChatMessage b) {
           a.msgType == b.msgType &&
           a.imageUrl == b.imageUrl &&
           a.mediaSourceJson == b.mediaSourceJson &&
+          a.thumbnailSourceJson == b.thumbnailSourceJson &&
           a.imageWidth == b.imageWidth &&
           a.imageHeight == b.imageHeight &&
           a.filename == b.filename &&
@@ -1801,6 +1802,7 @@ Future<void> retryFailedLocalMessage(
       msgType: message.msgType,
       imageUrl: message.imageUrl,
       mediaSourceJson: message.mediaSourceJson,
+      thumbnailSourceJson: message.thumbnailSourceJson,
       imageWidth: message.imageWidth,
       imageHeight: message.imageHeight,
       durationMs: message.durationMs,
@@ -1985,6 +1987,7 @@ LocalOutgoingMessage copyLocalOutgoingMessageWithId(
       msgType: message.msgType,
       imageUrl: message.imageUrl,
       mediaSourceJson: message.mediaSourceJson,
+      thumbnailSourceJson: message.thumbnailSourceJson,
       imageWidth: message.imageWidth,
       imageHeight: message.imageHeight,
       filename: message.filename,

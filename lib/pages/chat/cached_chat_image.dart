@@ -12,8 +12,9 @@ import '../../providers/authenticated_media_cache.dart';
 Future<Uint8List?> cachedChatImageBytes(
   WidgetRef ref,
   String url,
-  String? roomId,
-) async {
+  String? roomId, {
+  int? maxBytes,
+}) async {
   final user = ref.read(currentUserProvider);
   if (user == null || kIsWeb) return null;
   try {
@@ -33,6 +34,7 @@ Future<Uint8List?> cachedChatImageBytes(
     if (info == null) return null;
     final release = storageRegistry.pin(info.file.path);
     try {
+      if (maxBytes != null && await info.file.length() > maxBytes) return null;
       if (roomId != null) {
         storageRegistry.rememberSource(
           url,

@@ -207,6 +207,7 @@ pub(super) async fn send_video_message(
     account_user_id: String,
     room_id: String,
     video_data: Vec<u8>,
+    thumbnail: Option<VideoMessageThumbnail>,
     filename: String,
     mime_type: Option<String>,
     width: Option<i32>,
@@ -254,6 +255,35 @@ pub(super) async fn send_video_message(
         .filter(|value| *value > 0)
         .and_then(|value| matrix_sdk::ruma::UInt::new(value as u64))
         .or_else(|| matrix_sdk::ruma::UInt::new(video_data.len() as u64));
+    let thumbnail = if let Some(thumbnail) = thumbnail {
+        use matrix_sdk::ruma::events::room::ThumbnailInfo;
+        if thumbnail.data.len() > 2 * 1024 * 1024
+            || !thumbnail.data.starts_with(&[0xff, 0xd8, 0xff])
+        {
+            return Err(api_err("media", "Invalid video cover".to_owned()));
+        }
+        let mut info = ThumbnailInfo::new();
+        info.mimetype = Some("image/jpeg".to_owned());
+        info.size = matrix_sdk::ruma::UInt::new(thumbnail.data.len() as u64);
+        info.width = thumbnail
+            .width
+            .filter(|v| *v > 0)
+            .and_then(|v| matrix_sdk::ruma::UInt::new(v as u64));
+        info.height = thumbnail
+            .height
+            .filter(|v| *v > 0)
+            .and_then(|v| matrix_sdk::ruma::UInt::new(v as u64));
+        let source = upload_media_source(
+            upload_client.clone(),
+            encrypted,
+            mime::IMAGE_JPEG,
+            thumbnail.data,
+        )
+        .await?;
+        Some((source, info))
+    } else {
+        None
+    };
     let source =
         upload_media_source(upload_client, encrypted, mime_type.clone(), video_data).await?;
     let client = reacquire_media_client(&identity).await.map_err(|error| {
@@ -277,6 +307,7 @@ pub(super) async fn send_video_message(
         video_height,
         video_duration,
         source,
+        thumbnail,
     );
     tokio::time::timeout(MEDIA_EVENT_SEND_TIMEOUT, room.send(content))
         .await

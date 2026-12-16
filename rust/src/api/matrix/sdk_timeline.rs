@@ -99,6 +99,7 @@ pub(super) use sdk_message::base_message;
 #[cfg(test)]
 use sdk_message::media_duration_ms;
 use sdk_message::message_to_chat_message;
+pub(super) use sdk_message::video_thumbnail_source;
 
 use sdk_message::timeline_reactions;
 #[path = "sdk_poll.rs"]

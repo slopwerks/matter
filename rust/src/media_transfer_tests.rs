@@ -23,6 +23,7 @@ async fn cancelled_thumbnail_download_does_not_require_a_client() {
         &transfer,
         "mxc://example.org/media".to_string(),
         1024,
+        None,
     )
     .await
     .unwrap_err();

@@ -577,6 +577,7 @@ void main() {
           senderName: 'Alice',
           content: body,
           formattedBody: formattedBody,
+          thumbnailSourceJson: '"mxc://example.org/retry-cover"',
           mentionedUserIds: const [],
           mentionsRoom: false,
           timestamp: '0',
@@ -608,6 +609,14 @@ void main() {
     rustApi.pendingSend = pendingSend;
     final retry = retryFailedLocalMessage(ref!, key, failedId);
     await tester.pump();
+    expect(
+      container
+          .read(localOutgoingMessagesProvider(key))
+          .single
+          .message
+          .thumbnailSourceJson,
+      '"mxc://example.org/retry-cover"',
+    );
     await tester.pumpWidget(const SizedBox.shrink());
     pendingSend.complete(eventId);
     await retry;

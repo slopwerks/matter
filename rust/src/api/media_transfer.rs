@@ -215,6 +215,7 @@ pub async fn download_media_source_bytes_cancellable(
     transfer: &MediaTransfer,
     media_source_json: String,
     max_size_bytes: i32,
+    expected_user_id: Option<String>,
 ) -> Result<Vec<u8>, String> {
     if transfer.is_cancelled() {
         return Err("Media transfer cancelled.".to_string());
@@ -222,6 +223,7 @@ pub async fn download_media_source_bytes_cancellable(
     super::matrix::media_download::download_media_source_bytes_cancellable(
         media_source_json,
         max_size_bytes,
+        expected_user_id,
         transfer,
     )
     .await

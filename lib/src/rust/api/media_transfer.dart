@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `cancellation`, `check_cancelled`, `decrypt_file`, `download_media_source_to_file_impl`, `emit`, `io_error`, `is_cancelled`, `new`, `parse_media_source`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ProgressReporter`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Download to a private temporary file using the active account's SDK HTTP
 /// client. The expected user and session instance must still match at publish.
@@ -48,11 +48,13 @@ Future<Uint8List> downloadMediaSourceBytesCancellable({
   required MediaTransfer transfer,
   required String mediaSourceJson,
   required int maxSizeBytes,
+  String? expectedUserId,
 }) => RustLib.instance.api
     .crateApiMediaTransferDownloadMediaSourceBytesCancellable(
       transfer: transfer,
       mediaSourceJson: mediaSourceJson,
       maxSizeBytes: maxSizeBytes,
+      expectedUserId: expectedUserId,
     );
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MediaTransfer>>
